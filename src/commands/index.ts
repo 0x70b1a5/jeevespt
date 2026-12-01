@@ -9,7 +9,7 @@ import { Attachment, Message, TextChannel, DMChannel, TextBasedChannel, ChatInpu
 import OpenAI from 'openai';
 import { Anthropic } from '@anthropic-ai/sdk';
 
-import { BotState, isXaiModel, ScheduledReminder } from '../state';
+import { BotState, isErgoModel, isXaiModel, ScheduledReminder } from '../state';
 import { ElevenLabs } from '../elevenlabs';
 import { synthesizeIPA } from '../ipaSpeech';
 import dayjs from 'dayjs';
@@ -19,6 +19,7 @@ import whisper from '../whisper';
 import { generateText, withSourcesFooter } from '../llm/generate';
 import { AGENT_TOOLS, ChatParticipant, createFollowupTool, createProposeSettingTool, createRememberTool } from '../llm/tools';
 import { isTypesafeConfigured } from '../llm/typesafe';
+import { BedrockClientLike, BedrockNotConfiguredError } from '../llm/bedrock';
 import { ChatLine, channelHistory, snippet, toLlmMessages } from '../chat/history';
 import { AmbientTracker, decide, medianWords, REACT_COST, REPLY_COST, RESPONDS_THRESHOLD } from '../chat/ambient';
 import { guildCustomEmoji, judgeConversation } from '../chat/gate';
@@ -105,9 +106,10 @@ export class CommandHandler {
         private xai: OpenAI,
         private anthropic: Anthropic,
         private elevenLabs: ElevenLabs,
-        private poolside?: OpenAI
+        private poolside?: OpenAI,
+        private bedrock?: BedrockClientLike
     ) {
-        this.deps = { state, openai, xai, anthropic, elevenLabs, poolside };
+        this.deps = { state, openai, xai, anthropic, elevenLabs, poolside, bedrock };
         this.utils = new CommandUtilsImpl();
 
         // Initialize muse handler with generateResponse bound to this instance
@@ -494,7 +496,11 @@ export class CommandHandler {
             let enhancedSystemPrompt = systemPrompt?.content || '';
             const isShortResponse = config.maxResponseLength <= 300;
 
-            if (isShortResponse) {
+            if (isErgoModel(config.model)) {
+                // Ergo's output limit is floored at 8192 tokens (reasoning shares it), so
+                // the length setting can no longer act as a hard cap: say it in words.
+                enhancedSystemPrompt += `\n\nIMPORTANT: Keep your final reply within about ${config.maxResponseLength} tokens, not counting your private reasoning. Be complete but concise, and end naturally.`;
+            } else if (isShortResponse) {
                 const lengthGuidance = `\n\nIMPORTANT: You have a strict limit of ${config.maxResponseLength} tokens for your response. Please ensure your response is complete and ends naturally within this limit. Be concise and prioritize the most essential information. Do not start sentences you cannot finish within the token limit.`;
                 enhancedSystemPrompt += lengthGuidance;
             }
@@ -528,7 +534,7 @@ export class CommandHandler {
             enhancedSystemPrompt += describeSettingsForAgent(config, !!opts.allowProposals);
 
             const result = await generateText(
-                { anthropic: this.anthropic, xai: this.xai, poolside: this.poolside },
+                { anthropic: this.anthropic, xai: this.xai, poolside: this.poolside, bedrock: this.bedrock },
                 {
                     model: config.model,
                     system: enhancedSystemPrompt,
@@ -604,7 +610,7 @@ export class CommandHandler {
         const taskFraming = `[SYSTEM] You are being invoked as a scheduled task. The user set this task in advance; they are not present to clarify. Carry out the following task and respond with your findings, in character. Do not break character to discuss the task framing.\n\n<task>\n${instructions}\n</task>`;
 
         const result = await generateText(
-            { anthropic: this.anthropic, xai: this.xai, poolside: this.poolside },
+            { anthropic: this.anthropic, xai: this.xai, poolside: this.poolside, bedrock: this.bedrock },
             {
                 model: config.model,
                 system: systemPrompt?.content || '',
@@ -654,7 +660,7 @@ export class CommandHandler {
                     role: 'system',
                     content: JEEVES_PROMPT
                         + (isXaiModel(config.model) ? JEEVES_GROK_ADDENDUM : '')
-                        + (webSearch ? WEB_SEARCH_ADDENDUM : '')
+                        + (webSearch && !isErgoModel(config.model) ? WEB_SEARCH_ADDENDUM : '') // Ergo gets no server-side web search
                         + dateLine
                 };
             }
@@ -783,7 +789,8 @@ export class CommandHandler {
             console.error('Error sending delayed response:', error);
             // Nobody asked for an unprompted remark, so don't announce its failure.
             if (!ambient?.unprompted) {
-                await message.reply(`${SYS_PREFIX}[ERROR] Failed to generate response.`);
+                const reason = error instanceof BedrockNotConfiguredError ? error.message : 'Failed to generate response.';
+                await message.reply(`${SYS_PREFIX}[ERROR] ${reason}`);
             }
         } finally {
             if (typing) clearInterval(typing);

@@ -1,4 +1,4 @@
-import { generateText, withSourcesFooter, LlmTool } from './generate';
+import { generateText, withSourcesFooter, LlmTool, resetBedrockReasoningState } from './generate';
 
 describe('generateText', () => {
   const mockAnthropic = {
@@ -511,6 +511,216 @@ describe('agent loop', () => {
       { role: 'assistant', content: null, tool_calls: [toolCall] },
       { role: 'tool', tool_call_id: 'c1', content: 'locker 7: brass owl' }
     ]);
+  });
+});
+
+describe('Amazon Ergo (Bedrock Converse)', () => {
+  const send = jest.fn();
+  const bedrock = { send } as any;
+  const clients = {
+    anthropic: { messages: { create: jest.fn() } } as any,
+    xai: { responses: { create: jest.fn() } } as any,
+    bedrock
+  };
+  const textReply = (text: string, stopReason = 'end_turn') => ({
+    output: { message: { role: 'assistant', content: [{ text }] } },
+    stopReason
+  });
+  const sent = (n = 0) => send.mock.calls[n][0].input;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    send.mockReset();
+    resetBedrockReasoningState();
+  });
+
+  it('routes Ergo profile ids to Bedrock Converse, not the other providers', async () => {
+    send.mockResolvedValueOnce(textReply('Ergo says hello'));
+
+    const result = await generateText(clients, {
+      model: 'global.amazon.ergo-1.0',
+      system: 'You are Jeeves.',
+      messages: [{ role: 'user', content: 'Hi' }],
+      maxTokens: 1000,
+      temperature: 0.9
+    });
+
+    expect(result.content).toBe('Ergo says hello');
+    expect(clients.anthropic.messages.create).not.toHaveBeenCalled();
+    expect(clients.xai.responses.create).not.toHaveBeenCalled();
+    expect(send.mock.calls[0][0].constructor.name).toBe('ConverseCommand');
+    const input = sent();
+    expect(input.modelId).toBe('global.amazon.ergo-1.0');
+    expect(input.system).toEqual([{ text: 'You are Jeeves.' }]);
+    expect(input.messages).toEqual([{ role: 'user', content: [{ text: 'Hi' }] }]);
+    expect(input.temperature).toBeUndefined();
+    expect(input.inferenceConfig.temperature).toBeUndefined();
+  });
+
+  it('also serves the US inference profile', async () => {
+    send.mockResolvedValueOnce(textReply('ok'));
+    await generateText(clients, { model: 'us.amazon.ergo-1.0', messages: [{ role: 'user', content: 'Hi' }], maxTokens: 100 });
+    expect(sent().modelId).toBe('us.amazon.ergo-1.0');
+    expect(sent().system).toBeUndefined();
+  });
+
+  it.each([
+    ['normal reply', 1000],
+    ['ambient reply', 400],
+    ['learning question', 300],
+    ['translation', 1000],
+    ['language detection', 10]
+  ])('floors max output at 8192 for a %s', async (_label, maxTokens) => {
+    send.mockResolvedValueOnce(textReply('ok'));
+    await generateText(clients, { model: 'global.amazon.ergo-1.0', messages: [{ role: 'user', content: 'Hi' }], maxTokens });
+    expect(sent().inferenceConfig.maxTokens).toBe(8192);
+  });
+
+  it('does not lower a larger limit', async () => {
+    send.mockResolvedValueOnce(textReply('ok'));
+    await generateText(clients, { model: 'global.amazon.ergo-1.0', messages: [{ role: 'user', content: 'Hi' }], maxTokens: 20000 });
+    expect(sent().inferenceConfig.maxTokens).toBe(20000);
+  });
+
+  it('always sends a reasoning effort: medium by default, never none', async () => {
+    send.mockResolvedValue(textReply('ok'));
+    const msgs = [{ role: 'user', content: 'Hi' }];
+    await generateText(clients, { model: 'global.amazon.ergo-1.0', messages: msgs, maxTokens: 100 });
+    await generateText(clients, { model: 'global.amazon.ergo-1.0', messages: msgs, maxTokens: 100, effort: 'auto', extendedThinking: true });
+    await generateText(clients, { model: 'global.amazon.ergo-1.0', messages: msgs, maxTokens: 100, effort: 'low' });
+    expect(sent(0).additionalModelRequestFields).toEqual({ reasoning_effort: 'medium' });
+    expect(sent(1).additionalModelRequestFields).toEqual({ reasoning_effort: 'high' });
+    expect(sent(2).additionalModelRequestFields).toEqual({ reasoning_effort: 'low' });
+  });
+
+  it('retries without reasoning_effort if Bedrock rejects the field, then stops sending it', async () => {
+    const rejection = Object.assign(new Error('Malformed input request: extraneous key [reasoning_effort] is not permitted'), { name: 'ValidationException' });
+    send.mockRejectedValueOnce(rejection).mockResolvedValue(textReply('fine'));
+    const opts = { model: 'global.amazon.ergo-1.0', messages: [{ role: 'user', content: 'Hi' }], maxTokens: 100 };
+
+    expect((await generateText(clients, opts)).content).toBe('fine');
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(sent(1).additionalModelRequestFields).toBeUndefined();
+
+    await generateText(clients, opts);
+    expect(sent(2).additionalModelRequestFields).toBeUndefined();
+  });
+
+  it('does not swallow other Bedrock errors', async () => {
+    send.mockRejectedValueOnce(Object.assign(new Error('not allowed'), { name: 'AccessDeniedException' }));
+    await expect(generateText(clients, {
+      model: 'global.amazon.ergo-1.0', messages: [{ role: 'user', content: 'Hi' }], maxTokens: 100
+    })).rejects.toThrow('not allowed');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('never sends a server-side web search tool', async () => {
+    send.mockResolvedValueOnce(textReply('ok'));
+    await generateText(clients, {
+      model: 'global.amazon.ergo-1.0', messages: [{ role: 'user', content: 'Hi' }], maxTokens: 100,
+      webSearchEnabled: true, webSearchMaxUses: 5
+    });
+    expect(sent().toolConfig).toBeUndefined();
+    expect(JSON.stringify(sent())).not.toMatch(/web_search/);
+  });
+
+  it('merges consecutive same-role turns and starts with a user turn', async () => {
+    send.mockResolvedValueOnce(textReply('ok'));
+    await generateText(clients, {
+      model: 'global.amazon.ergo-1.0',
+      messages: [
+        { role: 'assistant', content: 'Earlier I said' },
+        { role: 'user', content: 'A' },
+        { role: 'user', content: 'B' },
+        { role: 'assistant', content: 'C' },
+        { role: 'user', content: '' }
+      ],
+      maxTokens: 100
+    });
+    expect(sent().messages).toEqual([
+      { role: 'user', content: [{ text: '(earlier conversation omitted)' }] },
+      { role: 'assistant', content: [{ text: 'Earlier I said' }] },
+      { role: 'user', content: [{ text: 'A' }, { text: 'B' }] },
+      { role: 'assistant', content: [{ text: 'C' }] }
+    ]);
+  });
+
+  it('ignores reasoning blocks when collecting the answer', async () => {
+    send.mockResolvedValueOnce({
+      output: { message: { role: 'assistant', content: [{ reasoningContent: { reasoningText: { text: 'hmm' } } }, { text: 'Answer.' }] } },
+      stopReason: 'end_turn'
+    });
+    const result = await generateText(clients, { model: 'global.amazon.ergo-1.0', messages: [{ role: 'user', content: 'Hi' }], maxTokens: 100 });
+    expect(result.content).toBe('Answer.');
+  });
+
+  it('fails with a clear error when no Bedrock client is configured, leaving other providers alone', async () => {
+    await expect(generateText(
+      { anthropic: clients.anthropic, xai: clients.xai },
+      { model: 'global.amazon.ergo-1.0', messages: [{ role: 'user', content: 'Hi' }], maxTokens: 100 }
+    )).rejects.toThrow('AWS_ACCESS_KEY_ID');
+
+    clients.anthropic.messages.create.mockResolvedValueOnce({ content: [{ type: 'text', text: 'Claude still works' }] });
+    const result = await generateText(
+      { anthropic: clients.anthropic, xai: clients.xai },
+      { model: 'claude-sonnet-4-5', messages: [{ role: 'user', content: 'Hi' }], maxTokens: 100 }
+    );
+    expect(result.content).toBe('Claude still works');
+  });
+
+  describe('tools', () => {
+    const lockerTool: LlmTool = {
+      name: 'lookup_locker',
+      description: 'Look in a locker',
+      parameters: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] },
+      run: jest.fn(async (input: any) => `locker ${input.n}: brass owl`)
+    };
+    const toolUseTurn = {
+      output: { message: { role: 'assistant', content: [{ text: 'checking' }, { toolUse: { toolUseId: 't1', name: 'lookup_locker', input: { n: 7 } } }] } },
+      stopReason: 'tool_use'
+    };
+    const base = { model: 'global.amazon.ergo-1.0', messages: [{ role: 'user', content: 'Locker 7?' }], maxTokens: 100, tools: [lockerTool] };
+
+    it('passes client tools as Converse toolSpecs and feeds results back', async () => {
+      send.mockResolvedValueOnce(toolUseTurn).mockResolvedValueOnce(textReply('A brass owl.'));
+
+      const result = await generateText(clients, base);
+
+      expect(result.content).toBe('A brass owl.');
+      expect(result.toolCalls).toBe(1);
+      expect(sent(0).toolConfig).toEqual({
+        tools: [{ toolSpec: { name: 'lookup_locker', description: 'Look in a locker', inputSchema: { json: lockerTool.parameters } } }],
+        toolChoice: { auto: {} }
+      });
+      const second = sent(1).messages;
+      expect(second[1]).toEqual(toolUseTurn.output.message);
+      expect(second[2]).toEqual({
+        role: 'user',
+        content: [{ toolResult: { toolUseId: 't1', content: [{ text: 'locker 7: brass owl' }], status: 'success' } }]
+      });
+    });
+
+    it('reports tool failures to the model as errors', async () => {
+      const failing: LlmTool = { ...lockerTool, run: async () => { throw new Error('locker jammed'); } };
+      send.mockResolvedValueOnce(toolUseTurn).mockResolvedValueOnce(textReply('Sorry.'));
+
+      await generateText(clients, { ...base, tools: [failing] });
+
+      expect(sent(1).messages[2].content[0].toolResult).toEqual({
+        toolUseId: 't1', content: [{ text: 'Tool error: locker jammed' }], status: 'error'
+      });
+    });
+
+    it('tells the model to answer on the final allowed step', async () => {
+      send.mockResolvedValueOnce(toolUseTurn).mockResolvedValueOnce(textReply('Done.'));
+
+      const result = await generateText(clients, { ...base, system: 'Be Jeeves.', maxSteps: 2 });
+
+      expect(result.content).toBe('Done.');
+      expect(sent(0).system[0].text).toBe('Be Jeeves.');
+      expect(sent(1).system[0].text).toContain('Tool use is no longer available');
+      expect(sent(1).toolConfig).toBeDefined(); // Converse needs it while history holds tool blocks
+    });
   });
 });
 

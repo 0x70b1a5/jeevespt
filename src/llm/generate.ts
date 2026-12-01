@@ -1,7 +1,8 @@
 /**
- * Multi-provider LLM generation (Anthropic Claude + xAI Grok + Poolside).
+ * Multi-provider LLM generation (Anthropic Claude + xAI Grok + Poolside + Amazon Ergo).
  *
  * Routes by model id: `grok-*` → xAI Responses API; `poolside/*` → Poolside chat completions;
+ * `global.amazon.ergo-*` / `us.amazon.ergo-*` → Amazon Bedrock Converse API (IAM auth);
  * everything else → Anthropic.
  *
  * Agent loop: when `tools` are supplied, each provider keeps calling the model —
@@ -21,7 +22,14 @@ import type {
     ToolUnion,
     ToolUseBlock
 } from '@anthropic-ai/sdk/resources/messages';
-import { isXaiModel, isPoolsideModel, ThinkingEffort } from '../state/types';
+import { ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
+import { isXaiModel, isPoolsideModel, isErgoModel, ThinkingEffort } from '../state/types';
+import {
+    BedrockClientLike,
+    BedrockNotConfiguredError,
+    ERGO_MIN_OUTPUT_TOKENS,
+    ergoReasoningEffort
+} from './bedrock';
 import { effortForModel, modelSupportsTemperature, modelThinksByDefault, modelUsesAdaptiveThinking } from '../commands/constants';
 
 export interface ChatMessage {
@@ -75,6 +83,7 @@ export interface LlmClients {
     anthropic: Anthropic;
     xai: OpenAI;
     poolside?: OpenAI; // Poolside API (OpenAI-compatible)
+    bedrock?: BedrockClientLike; // Amazon Bedrock Runtime (IAM); absent until AWS credentials are configured
 }
 
 /**
@@ -92,6 +101,12 @@ export async function generateText(
             throw new Error(`Poolside client not initialized for model: ${options.model}`);
         }
         return generateWithPoolside(clients.poolside, options);
+    }
+    if (isErgoModel(options.model)) {
+        if (!clients.bedrock) {
+            throw new BedrockNotConfiguredError();
+        }
+        return generateWithBedrock(clients.bedrock, options);
     }
     return generateWithAnthropic(clients.anthropic, options);
 }
@@ -497,6 +512,150 @@ function parsePoolsideResponse(response: any): GenerateResult {
         searchesPerformed: 0,
         toolCalls: 0
     };
+}
+
+/**
+ * Whether Bedrock rejected `reasoning_effort` as an unknown request field.
+ * The Converse docs don't spell out how Ergo takes reasoning effort (the
+ * Chat Completions API calls it `reasoning_effort`), so we send it in
+ * `additionalModelRequestFields` and, if Bedrock refuses it, retry without.
+ */
+function isReasoningFieldRejection(error: any): boolean {
+    const name = error?.name ?? '';
+    const message = String(error?.message ?? '');
+    return /Validation/i.test(name) && /reasoning_effort|additionalModelRequestFields|unknown field|extraneous/i.test(message);
+}
+
+/** Flips to false (for this process) once a call succeeds only after Bedrock rejected the reasoning_effort field. */
+let sendReasoningEffort = true;
+
+/** Test hook: restore the default of sending reasoning_effort. */
+export function resetBedrockReasoningState(): void {
+    sendReasoningEffort = true;
+}
+
+/** Merge consecutive same-role turns and make the conversation start with a user turn (Converse requires both). */
+function toConverseMessages(messages: { role: string; content: string }[]): any[] {
+    const out: { role: 'user' | 'assistant'; content: any[] }[] = [];
+    for (const msg of messages) {
+        if (!msg.content) continue;
+        const role = msg.role === 'assistant' ? 'assistant' as const : 'user' as const;
+        const last = out[out.length - 1];
+        if (last && last.role === role) {
+            last.content.push({ text: msg.content });
+        } else {
+            out.push({ role, content: [{ text: msg.content }] });
+        }
+    }
+    if (out.length && out[0].role === 'assistant') {
+        out.unshift({ role: 'user', content: [{ text: '(earlier conversation omitted)' }] });
+    }
+    return out;
+}
+
+/** Plain text of one Converse reply (reasoning blocks are not part of the answer). */
+function parseBedrockResponse(response: any): GenerateResult {
+    const blocks: any[] = response?.output?.message?.content ?? [];
+    const text = blocks
+        .filter(b => typeof b?.text === 'string')
+        .map(b => b.text)
+        .join('')
+        .trim();
+    return { content: text || null, sources: new Map(), searchesPerformed: 0, toolCalls: 0 };
+}
+
+/**
+ * Generate with Amazon Ergo on Bedrock via the Converse API (IAM / SigV4, handled
+ * by the AWS SDK). Ergo always reasons, so: a reasoning effort is always sent
+ * (never "none"), the output limit is floored at ERGO_MIN_OUTPUT_TOKENS for every
+ * call, and temperature is left to the model. Server-side web search is not
+ * offered; client tools are passed as Converse `toolSpec`s.
+ */
+async function generateWithBedrock(
+    bedrock: BedrockClientLike,
+    options: GenerateOptions
+): Promise<GenerateResult> {
+    const messages = toConverseMessages(options.messages);
+    const clientTools = options.tools ?? [];
+
+    const baseInput: any = {
+        modelId: options.model,
+        inferenceConfig: { maxTokens: Math.max(ERGO_MIN_OUTPUT_TOKENS, options.maxTokens) }
+    };
+    const effort = ergoReasoningEffort(options.effort, Boolean(options.extendedThinking));
+    if (clientTools.length) {
+        baseInput.toolConfig = {
+            tools: clientTools.map(tool => ({
+                toolSpec: {
+                    name: tool.name,
+                    description: tool.description,
+                    inputSchema: { json: tool.parameters }
+                }
+            })),
+            toolChoice: { auto: {} }
+        };
+    }
+
+    const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+    const acc = new ResultAccumulator();
+
+    for (let step = 1; step <= maxSteps; step++) {
+        const input: any = { ...baseInput, messages: [...messages] };
+        const system = options.system || '';
+        const lastStep = step === maxSteps && clientTools.length > 0;
+        // Converse has no tool_choice "none", and toolConfig must stay while the
+        // history holds tool blocks — so the last step is told in words to answer.
+        const systemText = lastStep
+            ? `${system}\n\n[Tool use is no longer available. Answer now with what you have.]`.trim()
+            : system;
+        if (systemText) input.system = [{ text: systemText }];
+
+        let response: any;
+        let triedWithoutEffort = false;
+        if (sendReasoningEffort) {
+            try {
+                response = await bedrock.send(new ConverseCommand({
+                    ...input,
+                    additionalModelRequestFields: { reasoning_effort: effort }
+                }));
+            } catch (error: any) {
+                if (!isReasoningFieldRejection(error)) throw error;
+                console.warn(`⚠️ Bedrock rejected reasoning_effort for ${options.model} (${error?.message}); retrying without it`);
+                triedWithoutEffort = true;
+            }
+        }
+        if (!response) {
+            response = await bedrock.send(new ConverseCommand(input));
+            // Only stop sending the field once the call succeeds without it.
+            if (triedWithoutEffort) sendReasoningEffort = false;
+        }
+
+        acc.add(parseBedrockResponse(response));
+        if (response?.stopReason === 'max_tokens') warnTruncated(options.model, input.inferenceConfig.maxTokens);
+        if (response?.stopReason !== 'tool_use' || lastStep) break;
+
+        const message = response.output?.message;
+        const toolUses: any[] = (message?.content ?? []).filter((b: any) => b?.toolUse).map((b: any) => b.toolUse);
+        if (!toolUses.length) break;
+
+        // Echo the model's own turn back as-is (including any reasoning blocks).
+        messages.push(message);
+        const results: any[] = [];
+        for (const use of toolUses) {
+            const { output, isError } = await runTool(clientTools, use.name, use.input);
+            acc.toolCalls++;
+            results.push({
+                toolResult: {
+                    toolUseId: use.toolUseId,
+                    content: [{ text: output || '(no output)' }],
+                    status: isError ? 'error' : 'success'
+                }
+            });
+        }
+        messages.push({ role: 'user', content: results });
+    }
+
+    return acc.result();
 }
 
 /** Append a Sources footer when citations are present (shared formatting). */

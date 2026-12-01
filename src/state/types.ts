@@ -205,13 +205,33 @@ export function isValidPoolsideModel(model: string): boolean {
     return VALID_POOLSIDE_MODELS.includes(model as any) || isPoolsideModel(model);
 }
 
+/**
+ * Whether this model id should be served by Amazon Bedrock (Amazon Ergo).
+ * Bedrock only accepts Ergo through a cross-Region inference profile — the base
+ * `amazon.ergo-1.0` id is rejected — so only `global.`/`us.` profile ids route here.
+ */
+export function isErgoModel(model: string): boolean {
+    return /^(global|us)\.amazon\.ergo-/.test(model);
+}
+
+// Valid Amazon Ergo models on Bedrock (inference profile ids; no live listing endpoint)
+export const VALID_ERGO_MODELS = [
+    'global.amazon.ergo-1.0',
+    'us.amazon.ergo-1.0',
+] as const;
+
+export function isValidErgoModel(model: string): boolean {
+    return VALID_ERGO_MODELS.includes(model as any) || isErgoModel(model);
+}
+
 /** Combined static model list used when live API fetch is unavailable. */
 export const VALID_MODELS = [
     ...VALID_ANTHROPIC_MODELS,
     ...VALID_XAI_MODELS,
     ...VALID_POOLSIDE_MODELS,
+    ...VALID_ERGO_MODELS,
 ] as const;
 
 export function isValidModel(model: string): boolean {
-    return isValidAnthropicModel(model) || isValidXaiModel(model) || isValidPoolsideModel(model);
+    return isValidAnthropicModel(model) || isValidXaiModel(model) || isValidPoolsideModel(model) || isValidErgoModel(model);
 }

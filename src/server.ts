@@ -14,6 +14,7 @@ import { Anthropic } from '@anthropic-ai/sdk';
 import dotenv from 'dotenv';
 import { ElevenLabs } from './elevenlabs';
 import { shutdownBrowser } from './getWebpage';
+import { BedrockClientLike, createBedrockClient, bedrockRegion } from './llm/bedrock';
 dotenv.config();
 
 export class BotServer {
@@ -23,6 +24,8 @@ export class BotServer {
     private xai: OpenAI;
     private poolside: OpenAI;
     private anthropic: Anthropic;
+    /** Amazon Bedrock (Ergo) via IAM; undefined until AWS credentials are in .env */
+    private bedrock?: BedrockClientLike;
     private elevenLabs: ElevenLabs;
     private commands: CommandHandler;
     private museTimers: Map<string, {
@@ -72,9 +75,20 @@ export class BotServer {
             maxRetries: 3
         });
 
+        // Amazon Ergo on Bedrock — IAM credentials (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY).
+        // Optional: without them there is no client and Ergo can't be selected.
+        try {
+            this.bedrock = createBedrockClient();
+            console.log(this.bedrock
+                ? `🟠 Bedrock (Ergo) enabled in ${bedrockRegion()}`
+                : 'ℹ️ Bedrock (Ergo) not configured — set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY to enable it');
+        } catch (error) {
+            console.error('⚠️ Could not initialize Bedrock client; Ergo disabled:', error);
+        }
+
         this.elevenLabs = new ElevenLabs(process.env.ELEVENLABS_API_KEY);
 
-        this.commands = new CommandHandler(this.state, this.openai, this.xai, this.anthropic, this.elevenLabs, this.poolside);
+        this.commands = new CommandHandler(this.state, this.openai, this.xai, this.anthropic, this.elevenLabs, this.poolside, this.bedrock);
 
         this.initializeEventListeners();
         this.initializeMuseTimers();

@@ -35,6 +35,9 @@ export {
     VALID_POOLSIDE_MODELS,
     isValidPoolsideModel,
     isPoolsideModel,
+    VALID_ERGO_MODELS,
+    isValidErgoModel,
+    isErgoModel,
     VALID_MODELS,
     isValidModel
 } from './types';

@@ -30,12 +30,13 @@ import {
     TextInputStyle
 } from 'discord.js';
 import {
-    BotConfig, BotMode, BotState, isPoolsideModel, isXaiModel,
-    VALID_ANTHROPIC_MODELS, VALID_POOLSIDE_MODELS, VALID_XAI_MODELS
+    BotConfig, BotMode, BotState, isErgoModel, isPoolsideModel, isXaiModel,
+    VALID_ANTHROPIC_MODELS, VALID_ERGO_MODELS, VALID_POOLSIDE_MODELS, VALID_XAI_MODELS
 } from '../state';
 import { JEEVES_PROMPT } from '../prompts/prompts';
 import { MODE_RESPONSES, PERSONAS } from '../commands/constants';
 import { getValidModels } from '../commands/config';
+import { BEDROCK_NOT_CONFIGURED_MESSAGE, isBedrockConfigured } from '../llm/bedrock';
 import { interactionPermissionError } from '../commands/utils';
 import {
     applyMode, applySetting, channelValue, ChoiceSetting, describeChange, displayNumber, formatSetting, getSetting,
@@ -185,7 +186,7 @@ function personaMenu(state: BotState, id: string, isDM: boolean, config: BotConf
  * back to the static lists (the live fetch still fills the cache for next time).
  */
 async function modelsWithinDeadline(ms = 1500): Promise<string[]> {
-    const fallback = [...VALID_ANTHROPIC_MODELS, ...VALID_XAI_MODELS, ...VALID_POOLSIDE_MODELS];
+    const fallback = [...VALID_ANTHROPIC_MODELS, ...VALID_XAI_MODELS, ...VALID_POOLSIDE_MODELS, ...VALID_ERGO_MODELS];
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<string[]>(resolve => { timer = setTimeout(() => resolve(fallback), ms); });
     try {
@@ -197,18 +198,23 @@ async function modelsWithinDeadline(ms = 1500): Promise<string[]> {
 
 async function modelMenu(config: BotConfig): Promise<ActionRowBuilder<StringSelectMenuBuilder>> {
     const all = await modelsWithinDeadline();
-    const claude = all.filter(m => !isXaiModel(m) && !isPoolsideModel(m));
+    const claude = all.filter(m => !isXaiModel(m) && !isPoolsideModel(m) && !isErgoModel(m));
     const grok = all.filter(isXaiModel);
     const poolside = all.filter(isPoolsideModel);
+    const ergo = all.filter(isErgoModel);
     // Newest-first lists; keep every provider represented within the 25 cap.
     const picked = [...new Set([
         config.model,
         ...poolside.slice(0, 3),
+        ...ergo,
         ...grok.slice(0, 7),
         ...claude
     ])].slice(0, MODEL_MENU_LIMIT);
-    const provider = (m: string) => isXaiModel(m) ? 'xAI Grok' : isPoolsideModel(m) ? 'Poolside' : 'Anthropic Claude';
-    const order = (m: string) => isXaiModel(m) ? 1 : isPoolsideModel(m) ? 2 : 0;
+    const provider = (m: string) => isXaiModel(m) ? 'xAI Grok'
+        : isPoolsideModel(m) ? 'Poolside'
+        : isErgoModel(m) ? `Amazon Ergo${isBedrockConfigured() ? '' : ' (needs AWS credentials)'}`
+        : 'Anthropic Claude';
+    const order = (m: string) => isXaiModel(m) ? 1 : isPoolsideModel(m) ? 2 : isErgoModel(m) ? 3 : 0;
     picked.sort((a, b) => order(a) - order(b));
 
     const menu = new StringSelectMenuBuilder()
@@ -342,6 +348,9 @@ export async function handleSettingsInteraction(
             const denied = interactionPermissionError(interaction, config, { command: 'settings' });
             if (denied) return deny(denied);
             const choice = interaction.values[0];
+            if (action === 'model' && isErgoModel(choice) && !isBedrockConfigured()) {
+                return deny(BEDROCK_NOT_CONFIGURED_MESSAGE);
+            }
             if (action === 'mode') {
                 applyMode(state, id, isDM, choice as BotMode);
             } else {

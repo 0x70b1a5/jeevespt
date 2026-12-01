@@ -58,7 +58,7 @@ With apologies to P. G. Wodehouse.
 ### Technical
 - **Dual Command Interface** — Every command works both as `!prefix` text and as a native Discord slash command (registered via the API, with autocomplete and argument validation). Voice commands ("command clear") still drive the text path.
 - **Self-Documenting Help** — `!help` / `/help` generate a single categorized embed from command metadata; `!help <command>` shows usage, arguments, and examples. The listing can never drift from the actual commands.
-- **Multi-Model Support** — Switch between Claude (Anthropic) and Grok (xAI) models on the fly with validation (`!model grok-4.5`)
+- **Multi-Model Support** — Switch between Claude (Anthropic), Grok (xAI), Poolside, and Amazon Ergo (via AWS Bedrock; needs IAM credentials) models on the fly with validation (`!model grok-4.5`, `!model global.amazon.ergo-1.0`)
 - **Conversation Persistence** — Message history and configuration saved to disk
 - **Webhook Personas** — Each mode uses distinct bot name and avatar
 - **Graceful Shutdown** — State persistence and farewell messages on SIGINT

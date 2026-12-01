@@ -3,7 +3,8 @@ import { Command, CommandContext, CommandDependencies } from './types';
 import { SYS_PREFIX, MODEL_CACHE_DURATION } from './constants';
 import { channelHistory, toLlmMessages } from '../chat/history';
 import { commandUtils } from './utils';
-import { VALID_ANTHROPIC_MODELS, VALID_XAI_MODELS, VALID_POOLSIDE_MODELS, isXaiModel, isPoolsideModel } from '../state';
+import { VALID_ANTHROPIC_MODELS, VALID_XAI_MODELS, VALID_POOLSIDE_MODELS, VALID_ERGO_MODELS, isXaiModel, isPoolsideModel, isErgoModel } from '../state';
+import { BEDROCK_NOT_CONFIGURED_MESSAGE, isBedrockConfigured } from '../llm/bedrock';
 import { registry } from './registry';
 import { buildHelpEmbed, buildCommandDetailEmbed } from './helpText';
 import { configForChannel } from '../settings/schema';
@@ -176,7 +177,8 @@ export async function getValidModels(): Promise<string[]> {
         fetchPoolsideModels()
     ]);
 
-    modelListCache = [...anthropicModels, ...xaiModels, ...poolsideModels];
+    // Ergo has no public model-listing endpoint on bedrock-runtime, so it's the static list.
+    modelListCache = [...anthropicModels, ...xaiModels, ...poolsideModels, ...VALID_ERGO_MODELS];
     modelListCacheTime = now;
     return modelListCache;
 }
@@ -192,7 +194,7 @@ function formatModelList(models: string[], current?: string): string {
  */
 export const modelCommand: Command = {
     names: ['model'],
-    description: 'Set the AI model (Claude, Grok, or Poolside), or list available models.',
+    description: 'Set the AI model (Claude, Grok, Poolside, or Amazon Ergo), or list available models.',
     category: 'Configuration',
     ephemeral: true,
     options: [{ name: 'model', description: 'Model id; omit to list models', type: 'string', required: false }],
@@ -203,29 +205,38 @@ export const modelCommand: Command = {
         if (!modelName) {
             const validModels = await getValidModels();
             const currentConfig = deps.state.getConfig(ctx.id, ctx.isDM);
-            const anthropic = validModels.filter(m => !isXaiModel(m) && !isPoolsideModel(m));
+            const anthropic = validModels.filter(m => !isXaiModel(m) && !isPoolsideModel(m) && !isErgoModel(m));
             const xai = validModels.filter(m => isXaiModel(m));
             const poolsideModels = validModels.filter(m => isPoolsideModel(m));
+            const ergoModels = validModels.filter(m => isErgoModel(m));
 
             await commandUtils.reply(
                 ctx.message,
                 `**Anthropic (Claude):**\n${formatModelList(anthropic, currentConfig.model)}\n\n` +
                 `**xAI (Grok):**\n${formatModelList(xai, currentConfig.model)}\n\n` +
                 `**Poolside:**\n${formatModelList(poolsideModels, currentConfig.model)}\n\n` +
-                `Use \`!model <model_name>\` to switch. Example: \`!model poolside/laguna-xs-2.1\``
+                `**Amazon (Ergo):**${isBedrockConfigured() ? '' : ' _(needs AWS credentials — not configured yet)_'}\n${formatModelList(ergoModels, currentConfig.model)}\n\n` +
+                `Use \`!model <model_name>\` to switch. Example: \`!model poolside/laguna-xs-2.1\` or \`!model global.amazon.ergo-1.0\``
             );
             return;
         }
 
+        // Ergo can't answer without AWS credentials: refuse the switch rather than leave the bot on a model that errors.
+        if (isErgoModel(modelName) && !isBedrockConfigured()) {
+            await commandUtils.reply(ctx.message, BEDROCK_NOT_CONFIGURED_MESSAGE);
+            return;
+        }
+
         const validModels = await getValidModels();
-        const recognized = validModels.includes(modelName) || isXaiModel(modelName) || isPoolsideModel(modelName);
+        const recognized = validModels.includes(modelName) || isXaiModel(modelName) || isPoolsideModel(modelName) || isErgoModel(modelName);
 
         deps.state.updateConfig(ctx.id, ctx.isDM, { model: modelName });
 
         if (!recognized) {
-            const anthropic = validModels.filter(m => !isXaiModel(m) && !isPoolsideModel(m));
+            const anthropic = validModels.filter(m => !isXaiModel(m) && !isPoolsideModel(m) && !isErgoModel(m));
             const xai = validModels.filter(m => isXaiModel(m));
             const poolside = validModels.filter(m => isPoolsideModel(m));
+            const ergo = validModels.filter(m => isErgoModel(m));
             await commandUtils.reply(
                 ctx.message,
                 `Model set to \`${modelName}\`.\n\n` +
@@ -233,10 +244,11 @@ export const modelCommand: Command = {
                 `This may be fine for testing, but an invalid id will fail when generating responses.\n\n` +
                 `**Anthropic:**\n${formatModelList(anthropic)}\n\n` +
                 `**xAI:**\n${formatModelList(xai)}\n\n` +
-                `**Poolside:**\n${formatModelList(poolside)}`
+                `**Poolside:**\n${formatModelList(poolside)}\n\n` +
+                `**Amazon (Ergo):**\n${formatModelList(ergo)}`
             );
         } else {
-            const provider = isXaiModel(modelName) ? 'xAI Grok' : (isPoolsideModel(modelName) ? 'Poolside' : 'Anthropic Claude');
+            const provider = isXaiModel(modelName) ? 'xAI Grok' : (isPoolsideModel(modelName) ? 'Poolside' : (isErgoModel(modelName) ? 'Amazon Ergo' : 'Anthropic Claude'));
             await commandUtils.reply(
                 ctx.message,
                 `Model set to \`${modelName}\` (${provider}).`

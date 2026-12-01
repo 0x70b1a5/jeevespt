@@ -55,20 +55,23 @@ All chat-like generation goes through **`generateText` in `src/llm/generate.ts`*
 |----------|----------|-----|
 | `grok-*` | xAI | OpenAI SDK `responses.create` (`store: false`) |
 | `poolside/*` | Poolside | OpenAI SDK `chat.completions.create` (no web search) |
+| `global.amazon.ergo-*` / `us.amazon.ergo-*` | Amazon Ergo on Bedrock | AWS SDK `ConverseCommand` (IAM auth; no web search; see below) |
 | else (Claude) | Anthropic | `messages.create` (SDK retries transient errors, `maxRetries: 3`) |
 
 Helpers in `src/state/types.ts` (import from `src/state`):
 
-- `isXaiModel(model)` — `model.startsWith('grok-')`; `isPoolsideModel(model)` — `model.startsWith('poolside/')`
+- `isXaiModel(model)` — `model.startsWith('grok-')`; `isPoolsideModel(model)` — `model.startsWith('poolside/')`; `isErgoModel(model)` — `global.`/`us.` `amazon.ergo-*` inference profiles (the base id `amazon.ergo-1.0` can't be called)
 - `VALID_XAI_MODELS` / `VALID_POOLSIDE_MODELS` / `VALID_ANTHROPIC_MODELS` / `isValidModel`
+
+**Amazon Ergo (Bedrock).** `generateWithBedrock` in `llm/generate.ts`, client setup in `llm/bedrock.ts`. Auth is IAM: `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (region `BEDROCK_REGION`, default `us-west-2`; not `AWS_POLLY_REGION`). Without credentials no client is created: startup and other providers are unaffected, `!model`/`/settings` refuse to select Ergo with a clear message, and `generateText` throws `BedrockNotConfiguredError`. Ergo always reasons: `reasoning_effort` is always sent in `additionalModelRequestFields` (the `thinkingEffort` setting; `auto` → medium, or high with extended thinking; never `none`; if Bedrock rejects the field the call is retried without it), and **every** call's max output is floored at 8192 tokens (`ERGO_MIN_OUTPUT_TOKENS`) because reasoning shares the limit — so the length setting is given to Ergo as prompt guidance instead of a hard cap. No temperature is sent, and no server-side web search (client tools go through Converse `toolConfig`; Converse has no `tool_choice: none`, so the last agent step says "answer now" in the system prompt).
 
 **Wiring:** `CommandDependencies` has `openai`, **`xai`**, `anthropic`, `elevenLabs`, `state`, optional `poolside`. Constructor order on `CommandHandler`:
 
 ```ts
-new CommandHandler(state, openai, xai, anthropic, elevenLabs, poolside)
+new CommandHandler(state, openai, xai, anthropic, elevenLabs, poolside, bedrock)
 ```
 
-**When adding LLM call sites:** use `generateText({ anthropic, xai, poolside }, opts)` — do not call Anthropic/xAI SDKs directly (exceptions: hardcoded utility paths like task NL parser / sitelen / patreon edit that intentionally pin Claude).
+**When adding LLM call sites:** use `generateText({ anthropic, xai, poolside, bedrock }, opts)` — do not call Anthropic/xAI SDKs directly (exceptions: hardcoded utility paths like task NL parser / sitelen / patreon edit that intentionally pin Claude).
 
 **Feature mapping:**
 
@@ -81,7 +84,7 @@ new CommandHandler(state, openai, xai, anthropic, elevenLabs, poolside)
 
 **Agent loop:** pass `tools: LlmTool[]` to `generateText` and each provider keeps calling the model — running requested tools sequentially, feeding results back in its native format (Anthropic `tool_use`/`tool_result`, xAI `function_call`/`function_call_output`, Poolside chat `tool_calls`/`role: 'tool'`) — until the model stops on its own. `maxSteps` (default `DEFAULT_MAX_STEPS` = 20) is a runaway guard; on the last step tools are disabled (`tool_choice: none`) to force an answer. Anthropic `pause_turn` (server web-search limit) is resumed automatically. Only the final turn's text is returned (tool-call narration is dropped); sources/search counts accumulate. Tool errors are returned to the model, not thrown. Chat (`generateResponse`) and tasks (`runTask`) pass `AGENT_TOOLS`; utility call sites (translate, reactions, learning) don't. To add a tool: define an `LlmTool` in `llm/tools.ts` and add it to `AGENT_TOOLS`.
 
-**`!model`:** lists both providers (live fetch + static fallback). Example: `!model grok-4.5`.
+**`!model`:** lists all providers (live fetch + static fallback). Example: `!model grok-4.5`.
 
 Default chat model remains Claude Sonnet (`BotState` defaultConfig).
 

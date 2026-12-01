@@ -3,6 +3,7 @@ import { BotState } from '../state';
 import OpenAI from 'openai';
 import { Anthropic } from '@anthropic-ai/sdk';
 import { ElevenLabs } from '../elevenlabs';
+import type { BedrockClientLike } from '../llm/bedrock';
 
 /**
  * Context passed to all command handlers
@@ -26,6 +27,8 @@ export interface CommandDependencies {
     elevenLabs: ElevenLabs;
     /** Poolside client (OpenAI-compatible) - optional, used when Poolside models are selected */
     poolside?: OpenAI;
+    /** Amazon Bedrock client (Ergo) - optional, only present once AWS credentials are configured */
+    bedrock?: BedrockClientLike;
 }
 
 /**

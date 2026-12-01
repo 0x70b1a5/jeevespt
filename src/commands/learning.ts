@@ -105,7 +105,7 @@ export async function performLearningQuestion(
         const learningPrompt = LEARNING_PROMPT_TEMPLATE.replace('{SUBJECT}', subject);
 
         const result = await generateText(
-            { anthropic: deps.anthropic, xai: deps.xai, poolside: deps.poolside },
+            { anthropic: deps.anthropic, xai: deps.xai, poolside: deps.poolside, bedrock: deps.bedrock },
             {
                 model: config.model,
                 maxTokens: 300,
