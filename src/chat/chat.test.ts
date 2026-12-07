@@ -4,7 +4,7 @@ import {
     ENGAGEMENT_DOWN, ENGAGEMENT_UP, FEEDBACK_WINDOW_MS, REACT_COST, REPLY_COST
 } from './ambient';
 import { ChannelHistory, toLlmMessages } from './history';
-import { BASE_EMOJI, chooseReaction, customEmojiKey, judgeConversation, pickEmoji } from './gate';
+import { BASE_EMOJI, chooseReaction, customEmojiKey, judgeConversation, pickEmoji, topicFromChannel } from './gate';
 import { createFollowupTool, createRememberTool, resolveParticipant } from '../llm/tools';
 
 jest.mock('fs', () => ({
@@ -257,6 +257,57 @@ describe('Jev gate', () => {
             targetId: 'a',
             emoji: '🧐' // 🤔 was used recently: 0.6 × 0.3 < 0.4
         });
+    });
+
+    it('includes a trimmed channel_topic and mentions it in the value question', async () => {
+        fetchSpy.mockResolvedValueOnce(jevResponse({
+            addressed: { type: 'noul', noul: 0 },
+            value: { type: 'score', score: 0, probabilities: {}, confidence: 1 },
+            intrusive: { type: 'noul', noul: 0 },
+            responds: { type: 'noul', noul: 0 },
+            reactable: { type: 'noul', noul: 0 },
+            emoji: { type: 'choice', choice: '👍', probabilities: { '👍': 1 }, confidence: 1 }
+        }));
+
+        await judgeConversation(lines, {
+            mode: 'jeeves',
+            channelName: 'philosophy',
+            channelTopic: '  Close reading and argument, not memes.  ',
+            customEmoji: [],
+            recentEmoji: []
+        });
+
+        const request = JSON.parse(fetchSpy.mock.calls[0][1].body);
+        expect(request.state.channel).toBe('#philosophy');
+        expect(request.state.channel_topic).toBe('Close reading and argument, not memes.');
+        expect(request.questions.value.instructions).toContain('channel_topic');
+    });
+
+    it('omits channel_topic when the topic is empty, and caps a long one', async () => {
+        fetchSpy.mockResolvedValueOnce(jevResponse({
+            addressed: { type: 'noul', noul: 0 },
+            value: { type: 'score', score: 0, probabilities: {}, confidence: 1 },
+            intrusive: { type: 'noul', noul: 0 },
+            responds: { type: 'noul', noul: 0 },
+            reactable: { type: 'noul', noul: 0 },
+            emoji: { type: 'choice', choice: '👍', probabilities: { '👍': 1 }, confidence: 1 }
+        }));
+
+        await judgeConversation(lines, {
+            mode: 'jeeves', channelName: 'general', channelTopic: '   ', customEmoji: [], recentEmoji: []
+        });
+
+        const request = JSON.parse(fetchSpy.mock.calls[0][1].body);
+        expect(request.state.channel).toBe('#general');
+        expect(request.state).not.toHaveProperty('channel_topic');
+        expect(request.questions.value.instructions).not.toContain('channel_topic');
+
+        const long = 'x'.repeat(500);
+        expect(topicFromChannel({ topic: long })).toHaveLength(400);
+        expect(topicFromChannel({ topic: '  hello  ' })).toBe('hello');
+        expect(topicFromChannel({ topic: null, parent: { topic: 'parent topic' } })).toBe('parent topic');
+        expect(topicFromChannel({ topic: '   ' })).toBeUndefined();
+        expect(topicFromChannel(undefined)).toBeUndefined();
     });
 
     it('retries when overloaded', async () => {

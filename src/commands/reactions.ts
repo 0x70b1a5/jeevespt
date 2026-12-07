@@ -4,7 +4,7 @@ import { commandUtils, CommandUtilsImpl } from './utils';
 import { buildListMessage, registerListKind } from './listPanel';
 import { isTypesafeConfigured } from '../llm/typesafe';
 import { channelHistory } from '../chat/history';
-import { chooseReaction, guildCustomEmoji } from '../chat/gate';
+import { chooseReaction, guildCustomEmoji, topicFromChannel } from '../chat/gate';
 
 /** Channels where the bot adds emoji reactions, with a ❌ per channel. */
 export const reactionChannelList = registerListKind({
@@ -125,6 +125,7 @@ async function generateEmojiReaction(message: Message, deps: CommandDependencies
         const emoji = await chooseReaction(upToMessage, {
             mode: config.mode,
             channelName: (message.channel as any).name,
+            channelTopic: topicFromChannel(message.channel),
             customEmoji: guildCustomEmoji(message.guild),
             recentEmoji: deps.state.getRecentReactions(id, false).map(r => r.emoji)
         });

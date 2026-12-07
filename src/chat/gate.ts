@@ -16,6 +16,7 @@ import { PERSONAS } from '../commands/constants';
 const GATE_MESSAGES = 15;
 const TARGET_CANDIDATES = 8;
 const MESSAGE_CHARS = 400;
+const TOPIC_CHARS = 400;
 const MAX_CUSTOM_EMOJI = 40;
 /** Recently used emoji are down-weighted by this factor, for variety. */
 const RECENT_EMOJI_WEIGHT = 0.3;
@@ -69,11 +70,25 @@ export function personaBlurb(mode: string): string {
     }
 }
 
+/** Trim and cap a Discord channel topic for the Jev state. */
+export function normalizeTopic(topic?: string | null): string | undefined {
+    const trimmed = topic?.trim();
+    if (!trimmed) return undefined;
+    return trimmed.length > TOPIC_CHARS ? trimmed.slice(0, TOPIC_CHARS) : trimmed;
+}
+
+/** Topic of a text channel, or of a thread's parent if the thread itself has none. */
+export function topicFromChannel(channel?: object | null): string | undefined {
+    const ch = channel as { topic?: string | null; parent?: { topic?: string | null } | null } | undefined;
+    return normalizeTopic(ch?.topic ?? ch?.parent?.topic);
+}
+
 /** The Jev state: persona line + the last few messages with short ids. */
-function buildState(lines: ChatLine[], mode: string, channelName?: string) {
+function buildState(lines: ChatLine[], mode: string, channelName?: string, channelTopic?: string) {
     const recent = lines.slice(-GATE_MESSAGES);
     const shortIds = new Map(recent.map((line, i) => [line.id, `m${i + 1}`]));
     const persona = PERSONAS[mode]?.name ?? 'Jeeves';
+    const topic = normalizeTopic(channelTopic);
     return {
         recent,
         shortIds,
@@ -81,6 +96,7 @@ function buildState(lines: ChatLine[], mode: string, channelName?: string) {
         state: {
             about: personaBlurb(mode),
             ...(channelName ? { channel: `#${channelName}` } : {}),
+            ...(topic ? { channel_topic: topic } : {}),
             messages: recent.map(line => ({
                 id: shortIds.get(line.id)!,
                 author: line.isSelf ? persona : line.authorName.split('/').pop(),
@@ -128,9 +144,9 @@ export function pickEmoji(probabilities: Record<string, number>, recent: string[
  */
 export async function judgeConversation(
     lines: ChatLine[],
-    opts: { mode: string; channelName?: string; customEmoji: CustomEmoji[]; recentEmoji: string[] }
+    opts: { mode: string; channelName?: string; channelTopic?: string; customEmoji: CustomEmoji[]; recentEmoji: string[] }
 ): Promise<GateJudgment> {
-    const { recent, shortIds, persona, state } = buildState(lines, opts.mode, opts.channelName);
+    const { recent, shortIds, persona, state } = buildState(lines, opts.mode, opts.channelName, opts.channelTopic);
     const latest = `messages[${recent.length - 1}]`;
     const selfSpokeRecently = recent.some(line => line.isSelf);
 
@@ -147,7 +163,8 @@ export async function judgeConversation(
         },
         value: {
             type: 'score' as const,
-            instructions: `If ${persona} (see \`about\`) joined the conversation in \`messages\` right now, how much would he add?`,
+            instructions: `If ${persona} (see \`about\`) joined the conversation in \`messages\` right now, how much would he add?`
+                + (state.channel_topic ? ' Consider the channel\'s purpose in `channel_topic`.' : ''),
             criteria: [
                 'Nothing: any reply would be noise, an interruption, or just agreeing',
                 'A little: a pleasantry, a small aside, or a joke that is only mildly relevant',
@@ -199,9 +216,9 @@ export async function judgeConversation(
 /** Reaction mode: just pick the emoji for the latest message. */
 export async function chooseReaction(
     lines: ChatLine[],
-    opts: { mode: string; channelName?: string; customEmoji: CustomEmoji[]; recentEmoji: string[] }
+    opts: { mode: string; channelName?: string; channelTopic?: string; customEmoji: CustomEmoji[]; recentEmoji: string[] }
 ): Promise<string | null> {
-    const { recent, state } = buildState(lines, opts.mode, opts.channelName);
+    const { recent, state } = buildState(lines, opts.mode, opts.channelName, opts.channelTopic);
     if (!recent.length) return null;
     const answers = await systemOne(state, { emoji: emojiQuestion(`messages[${recent.length - 1}]`, opts.customEmoji) });
     return pickEmoji(answers.emoji.probabilities, opts.recentEmoji);

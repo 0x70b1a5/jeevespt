@@ -22,7 +22,7 @@ import { isTypesafeConfigured } from '../llm/typesafe';
 import { BedrockClientLike, BedrockNotConfiguredError } from '../llm/bedrock';
 import { ChatLine, channelHistory, snippet, toLlmMessages } from '../chat/history';
 import { AmbientTracker, decide, medianWords, REACT_COST, REPLY_COST, RESPONDS_THRESHOLD } from '../chat/ambient';
-import { guildCustomEmoji, judgeConversation } from '../chat/gate';
+import { guildCustomEmoji, judgeConversation, topicFromChannel } from '../chat/gate';
 import { configForChannel, describeSettingsForAgent, SettingProposal } from '../settings/schema';
 import { buildProposalMessage, handleSettingsInteraction, isSettingsInteraction } from '../settings/panel';
 import { handleListInteraction, isListInteraction } from './listPanel';
@@ -396,6 +396,7 @@ export class CommandHandler {
         const judgment = await judgeConversation(lines, {
             mode: config.mode,
             channelName: channel.name,
+            channelTopic: topicFromChannel(channel),
             customEmoji: guildCustomEmoji(message.guild),
             recentEmoji: this.state.getRecentReactions(id, isDM).map(r => r.emoji)
         });
