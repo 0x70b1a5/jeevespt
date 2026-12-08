@@ -81,11 +81,12 @@ export function defaultWidthAndColumns(glyphs: number): { width: number; columns
 
 /**
  * Drawn glyphs: every glyph the Studio places for the text (layout items), including container
- * frames, cartouches, syllables, the la frame and punctuation footers. The count is the same
+ * frames, cartouches, syllables and the la frame, but not the end-of-sentence punctuation band. The count is the same
  * whatever the layout settings are.
  */
 function countGlyphs(result: any): number {
-    return result.items.length;
+    // End-of-sentence punctuation bands (. ! ? : ,) are drawn but not counted.
+    return result.items.filter((item: any) => item.kind !== 'footer').length;
 }
 
 /** SVG of `text` with the given layout settings (defaults for anything left out). */
