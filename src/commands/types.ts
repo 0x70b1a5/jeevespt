@@ -66,6 +66,12 @@ export interface CommandOption {
      * final option. In the slash path it is just a normal single string option.
      */
     rest?: boolean;
+    /**
+     * Slash path only: pass this option to the handler as a `name=value` token instead of a
+     * bare value, so it can be told apart from the free text of a `rest` option even when
+     * other optional options are omitted. Used by /sitelen for its layout settings.
+     */
+    named?: boolean;
 }
 
 /**

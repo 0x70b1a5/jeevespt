@@ -32,8 +32,64 @@ export interface SitelenRender {
     unknown: string[];
 }
 
-/** SVG of `text`, identical to what Sitelen Studio draws for it on a fresh page. */
-export async function renderSitelenSvg(text: string): Promise<SitelenRender> {
+/**
+ * Layout settings, named as in the Studio's control bar and mapped to the Studio's layout options:
+ *   width         -> cols    (Width slider, in word-widths; setting it turns Auto off)
+ *   columns       -> stacks  (Columns slider: how many columns the sentences flow into)
+ *   spacing       -> gap     (Spacing slider, -16..24, default 4)
+ *   lock_shapes   -> lock    (Lock shapes)
+ *   expand        -> expand  (Expand)
+ *   straight_edges-> !ragged (Straight edges on = ragged off)
+ *   hats_on_top   -> hats    (Hats on top)
+ * Any field left out gets the default below (computed from the glyph count for width and columns).
+ */
+export interface SitelenOptions {
+    width?: number;
+    columns?: number;
+    spacing?: number;
+    lock_shapes?: boolean;
+    expand?: boolean;
+    straight_edges?: boolean;
+    hats_on_top?: boolean;
+}
+
+/** The settings actually used for a render, after defaults, plus the glyph count they came from. */
+export interface ResolvedSitelenOptions {
+    width: number;
+    columns: number;
+    spacing: number;
+    lock_shapes: boolean;
+    expand: boolean;
+    straight_edges: boolean;
+    hats_on_top: boolean;
+    glyphs: number;
+}
+
+/** Defaults fixed by the user: spacing 4, lock shapes off, expand / straight edges / hats on top on. */
+export const SITELEN_FIXED_DEFAULTS = { spacing: 4, lock_shapes: false, expand: true, straight_edges: true, hats_on_top: true };
+
+/**
+ * Computed defaults from the number of drawn glyphs n:
+ *   width   = max(1, floor(sqrt(n)))
+ *   columns = max(1, floor(floor(sqrt(n)) / 4))
+ * (both rounded down, as the user asked, and never below 1).
+ */
+export function defaultWidthAndColumns(glyphs: number): { width: number; columns: number } {
+    const root = Math.floor(Math.sqrt(Math.max(0, glyphs)));
+    return { width: Math.max(1, root), columns: Math.max(1, Math.floor(root / 4)) };
+}
+
+/**
+ * Drawn glyphs: every glyph the Studio places for the text (layout items), including container
+ * frames, cartouches, syllables, the la frame and punctuation footers. The count is the same
+ * whatever the layout settings are.
+ */
+function countGlyphs(result: any): number {
+    return result.items.length;
+}
+
+/** SVG of `text` with the given layout settings (defaults for anything left out). */
+export async function renderSitelenSvg(text: string, opts: SitelenOptions = {}): Promise<SitelenRender & { options: ResolvedSitelenOptions }> {
     const { utterance, exportMod, model } = await loadStudio();
     const parsed = utterance.parse(text);
     if (!parsed.sentences.length) {
@@ -41,10 +97,38 @@ export async function renderSitelenSvg(text: string): Promise<SitelenRender> {
             ? `Nothing to draw. Not drawn: ${parsed.unknown.join(', ')}.`
             : 'Nothing to draw.');
     }
+
+    const glyphs = countGlyphs(utterance.layout(parsed, 1, {}));
+    const defaults = defaultWidthAndColumns(glyphs);
+    const used: ResolvedSitelenOptions = {
+        width: opts.width ?? defaults.width,
+        columns: opts.columns ?? defaults.columns,
+        spacing: opts.spacing ?? SITELEN_FIXED_DEFAULTS.spacing,
+        lock_shapes: opts.lock_shapes ?? SITELEN_FIXED_DEFAULTS.lock_shapes,
+        expand: opts.expand ?? SITELEN_FIXED_DEFAULTS.expand,
+        straight_edges: opts.straight_edges ?? SITELEN_FIXED_DEFAULTS.straight_edges,
+        hats_on_top: opts.hats_on_top ?? SITELEN_FIXED_DEFAULTS.hats_on_top,
+        glyphs
+    };
+    // Keep within the Studio's slider ranges: Width 1.., Columns 1.., Spacing -16..24.
+    used.width = Math.max(1, used.width);
+    used.columns = Math.max(1, Math.round(used.columns));
+    used.spacing = Math.min(24, Math.max(-16, Math.round(used.spacing)));
+    const settings = {
+        gap: used.spacing,
+        lock: used.lock_shapes,
+        hats: used.hats_on_top,
+        expand: used.expand,
+        stacks: used.columns,
+        ragged: !used.straight_edges
+    };
+    // Like the Studio with Auto off and a Width set: lay out at that width, then size the block
+    // to fit the page (the page is fixed, so this only scales the whole block).
+    const result = utterance.layout(parsed, used.width, settings);
     const page = { ...model.PAGE };
     const margin = Math.min(32, page.width / 8, page.height / 8);
     const area = { x: margin, y: margin, w: page.width - margin * 2, h: page.height - margin * 2 };
-    const { columns, scale, layout: result } = utterance.fit(parsed, area.w, area.h, {});
+    const scale = Math.min(area.w / result.w, area.h / result.h);
     const world = {
         x: area.x + (area.w - result.w * scale) / 2,
         y: area.y + (area.h - result.h * scale) / 2,
@@ -53,15 +137,16 @@ export async function renderSitelenSvg(text: string): Promise<SitelenRender> {
     };
     const group = {
         id: 'g', glyph: 'group', kind: 'container', parentId: null, ...world,
-        locked: false, text, cols: columns, fit: true
+        locked: false, text, cols: used.width, fit: false,
+        ...settings
     };
     const nodes = utterance.groupNodes(group, result, scale);
     const svg: string = exportMod.svgMarkup({ nodes, title: '', page });
-    return { svg, unknown: parsed.unknown };
+    return { svg, unknown: parsed.unknown, options: used };
 }
 
 /** PNG of `text` at the Studio page size (840x1000). */
-export async function renderSitelenPng(text: string): Promise<Buffer> {
-    const { svg } = await renderSitelenSvg(text);
+export async function renderSitelenPng(text: string, opts: SitelenOptions = {}): Promise<Buffer> {
+    const { svg } = await renderSitelenSvg(text, opts);
     return sharp(Buffer.from(svg), { density: 72 }).png().toBuffer();
 }

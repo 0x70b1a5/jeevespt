@@ -2,7 +2,7 @@ import { toFile } from 'openai';
 import { PNG } from 'pngjs';
 import { Command, CommandContext, CommandDependencies } from './types';
 import { commandUtils, isSendableChannel } from './utils';
-import { renderSitelenPng } from '../assets/sitelen-studio';
+import { renderSitelenPng, SitelenOptions } from '../assets/sitelen-studio';
 
 function padPngToSquare(input: Buffer): Buffer {
     const src = PNG.sync.read(input);
@@ -80,15 +80,79 @@ async function generateGlam(
     return Buffer.from(b64, 'base64');
 }
 
+/**
+ * Layout settings for the `!sitelen` text form and the slash path alike. The slash bridge turns
+ * the slash options into `name=value` tokens (see `named` in types.ts), so both paths arrive as
+ * args. Any token `name=value` whose name is one of the layout settings is taken out of the text;
+ * everything else is the toki pona text.
+ */
+const SETTING_NAMES = ['columns', 'width', 'spacing', 'lock_shapes', 'expand', 'straight_edges', 'hats_on_top'] as const;
+type SettingName = typeof SETTING_NAMES[number];
+
+function parseBoolean(value: string): boolean | null {
+    const v = value.toLowerCase();
+    if (['true', 'yes', 'on', '1'].includes(v)) return true;
+    if (['false', 'no', 'off', '0'].includes(v)) return false;
+    return null;
+}
+
+export function splitSitelenArgs(args: string[]): { text: string; options: SitelenOptions; errors: string[] } {
+    const options: SitelenOptions = {};
+    const errors: string[] = [];
+    const words: string[] = [];
+    for (const arg of args) {
+        const m = /^([a-z_-]+)=(.*)$/i.exec(arg);
+        const name = m ? m[1].toLowerCase().replace(/-/g, '_') : '';
+        if (!m || !(SETTING_NAMES as readonly string[]).includes(name)) {
+            words.push(arg);
+            continue;
+        }
+        const key = name as SettingName;
+        const raw = m[2];
+        if (key === 'columns' || key === 'spacing') {
+            const n = Number(raw);
+            if (!Number.isInteger(n)) errors.push(`\`${key}\` needs a whole number, got "${raw}".`);
+            else options[key] = n;
+        } else if (key === 'width') {
+            const n = Number(raw);
+            if (!Number.isFinite(n)) errors.push(`\`width\` needs a number, got "${raw}".`);
+            else options.width = n;
+        } else {
+            const b = parseBoolean(raw);
+            if (b === null) errors.push(`\`${key}\` needs true or false, got "${raw}".`);
+            else options[key] = b;
+        }
+    }
+    return { text: words.join(' ').trim(), options, errors };
+}
+
 export const sitelenCommand: Command = {
     names: ['sitelen'],
     description: 'Render toki pona as sitelen sitelen (Sitelen Studio renderer) with a glammed-up companion image.',
     category: 'Sitelen Sitelen',
-    options: [{ name: 'text', description: 'Toki pona text. Brackets set containers: pi[pona mute]. la frames its context.', type: 'string', required: true, rest: true }],
-    examples: ['!sitelen toki pona li pona', '!sitelen tenpo ni la mi tawa tomo', '!sitelen jan pi[kulupu pona] mute'],
+    options: [
+        { name: 'text', description: 'Toki pona text. Brackets set containers: pi[pona mute]. la frames its context.', type: 'string', required: true, rest: true },
+        { name: 'columns', description: 'Sentence columns (Studio: Columns). Default floor(floor(sqrt(glyphs))/4), min 1', type: 'integer', required: false, named: true },
+        { name: 'width', description: 'Width in word-widths (Studio: Width). Default floor(sqrt(glyphs)), min 1', type: 'number', required: false, named: true },
+        { name: 'spacing', description: 'Space between glyphs, -16 to 24 (Studio: Spacing). Default 4', type: 'integer', required: false, named: true },
+        { name: 'lock_shapes', description: 'Keep every word at its natural shape (Studio: Lock shapes). Default false', type: 'boolean', required: false, named: true },
+        { name: 'expand', description: 'Size cells by natural glyph size (Studio: Expand). Default true', type: 'boolean', required: false, named: true },
+        { name: 'straight_edges', description: 'Draw all sentences as wide as the widest (Studio: Straight edges). Default true', type: 'boolean', required: false, named: true },
+        { name: 'hats_on_top', description: 'Draw container hats over their contents (Studio: Hats on top). Default true', type: 'boolean', required: false, named: true }
+    ],
+    examples: [
+        '!sitelen toki pona li pona',
+        '!sitelen tenpo ni la mi tawa tomo',
+        '!sitelen jan pi[kulupu pona] mute',
+        '!sitelen width=3 spacing=8 expand=false tenpo ni la mi tawa tomo'
+    ],
     deferred: true,
     async execute(ctx: CommandContext, deps: CommandDependencies) {
-        const text = ctx.args.join(' ').trim();
+        const { text, options, errors } = splitSitelenArgs(ctx.args);
+        if (errors.length) {
+            await commandUtils.replyError(ctx.message, errors.join('\n'));
+            return;
+        }
         if (!text) {
             await commandUtils.reply(
                 ctx.message,
@@ -108,7 +172,7 @@ export const sitelenCommand: Command = {
         try {
             let sitelenPng: Buffer;
             try {
-                sitelenPng = padPngToSquare(await renderSitelenPng(text));
+                sitelenPng = padPngToSquare(await renderSitelenPng(text, options));
             } catch (error: any) {
                 console.error('sitelen render error:', error);
                 await commandUtils.replyError(ctx.message, `Renderer failed: ${error.message ?? error}`);

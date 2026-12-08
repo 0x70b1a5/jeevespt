@@ -143,6 +143,13 @@ export function interactionToArgs(cmd: Command, interaction: ChatInputCommandInt
 
         if (token === null || token === undefined) continue;
 
+        // `named` options become `name=value` tokens, so a handler can tell them apart
+        // from the free text of a `rest` option (e.g. /sitelen with layout settings).
+        if (opt.named) {
+            args.push(`${opt.name}=${token}`);
+            continue;
+        }
+
         if (opt.rest && opt.type === 'string') {
             for (const word of token.split(/\s+/).filter(Boolean)) args.push(word);
         } else {
