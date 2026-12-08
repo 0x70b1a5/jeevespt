@@ -2,7 +2,7 @@ import { toFile } from 'openai';
 import { PNG } from 'pngjs';
 import { Command, CommandContext, CommandDependencies } from './types';
 import { commandUtils, isSendableChannel } from './utils';
-import { renderSitelenPng } from '../assets/sitelen-wasm';
+import { renderSitelenPng } from '../assets/sitelen-studio';
 
 function padPngToSquare(input: Buffer): Buffer {
     const src = PNG.sync.read(input);
@@ -82,10 +82,10 @@ async function generateGlam(
 
 export const sitelenCommand: Command = {
     names: ['sitelen'],
-    description: 'Render toki pona as sitelen sitelen with a glammed-up companion image.',
+    description: 'Render toki pona as sitelen sitelen (Sitelen Studio renderer) with a glammed-up companion image.',
     category: 'Sitelen Sitelen',
-    options: [{ name: 'text', description: 'Toki pona text to render', type: 'string', required: true, rest: true }],
-    examples: ['!sitelen toki pona li pona'],
+    options: [{ name: 'text', description: 'Toki pona text. Brackets set containers: pi[pona mute]. la frames its context.', type: 'string', required: true, rest: true }],
+    examples: ['!sitelen toki pona li pona', '!sitelen tenpo ni la mi tawa tomo', '!sitelen jan pi[kulupu pona] mute'],
     deferred: true,
     async execute(ctx: CommandContext, deps: CommandDependencies) {
         const text = ctx.args.join(' ').trim();
@@ -108,7 +108,7 @@ export const sitelenCommand: Command = {
         try {
             let sitelenPng: Buffer;
             try {
-                sitelenPng = padPngToSquare(renderSitelenPng(text));
+                sitelenPng = padPngToSquare(await renderSitelenPng(text));
             } catch (error: any) {
                 console.error('sitelen render error:', error);
                 await commandUtils.replyError(ctx.message, `Renderer failed: ${error.message ?? error}`);

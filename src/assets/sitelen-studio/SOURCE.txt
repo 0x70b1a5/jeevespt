@@ -1,0 +1,16 @@
+Sitelen Studio renderer, vendored for the jeevespt /sitelen command.
+
+Source:  /root/project-sitelen  (GitHub 0x70b1a5/project-sitelen)
+Commit:  638d251331f969ffb3b83a66d56bd90542c0770f  "Gabel's mama (the old one kept as mama2); apostrophes turn a word a quarter turn each"
+
+From project-sitelen/src/, renamed .js -> .mjs so Node loads them as ES modules:
+  utterance  art  catalog  glyphs  ornaments  model  export
+The only edit is to their relative import specifiers ('./x.js' -> './x.mjs'); the code is otherwise
+identical to the Studio's.
+GLYPH-LICENSE is project-sitelen/GLYPH-LICENSE.txt (glyph artwork: sitelen sitelen by Jonathan Gabel,
+vector glyphs based on jan Same, adapted by Olaf Janssen; MIT, (c) 2015-2025 Olaf Janssen).
+
+index.ts is jeevespt's own wrapper: it loads these ES modules from CommonJS, repeats the Studio's
+"type text onto a fresh page" placement (main.js drawUtterance, fitted, default look), and
+rasterizes the SVG with sharp. If the Studio's renderer changes, re-copy these files from
+project-sitelen/src and redo the .mjs rename.
