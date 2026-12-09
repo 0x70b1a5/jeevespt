@@ -634,27 +634,6 @@ export class CommandHandler {
     }
 
     /**
-     * One reply for the mailbox (src/mailbox/): the guild's persona and selected model, no
-     * tools and no web search, so a letter's text can't cause any action. `system` is
-     * appended to the persona prompt. Throws on API failure; the caller posts a fallback.
-     */
-    async composeMailboxMessage(id: string, system: string, prompt: string): Promise<string | null> {
-        const config = this.state.getConfig(id, false);
-        const persona = this.getSystemPrompt(id, false, { webSearch: false });
-        const result = await generateText(
-            { anthropic: this.anthropic, xai: this.xai, poolside: this.poolside, bedrock: this.bedrock },
-            {
-                model: config.model,
-                system: (persona?.content || '') + system,
-                messages: [{ role: 'user', content: prompt }],
-                maxTokens: config.maxResponseLength,
-                temperature: config.temperature
-            }
-        );
-        return result.content?.trim() || null;
-    }
-
-    /**
      * Get system prompt for current mode.
      *
      * `opts.webSearch` overrides the channel's webSearchEnabled config for the

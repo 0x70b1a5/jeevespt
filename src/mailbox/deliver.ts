@@ -1,15 +1,7 @@
 import { ChannelType } from 'discord.js';
 import { BotState } from '../state';
 import { getMailbox } from './store';
-import {
-    Letter, MAILBOX_SYSTEM_ADDENDUM, Recipient, buildLetterEmbed, buildLetterPrompt,
-    neutralizeMassMentions, parseRecipient
-} from './letter';
-
-/** Discord's message content limit. */
-const CONTENT_LIMIT = 2000;
-/** How long to wait for the LLM before posting the plain fallback. */
-const COMPOSE_TIMEOUT_MS = 90_000;
+import { Letter, Recipient, buildLetterEmbed, parseRecipient } from './letter';
 
 /** A failure with an HTTP status and a machine-readable code. */
 export class MailboxError extends Error {
@@ -22,18 +14,13 @@ export interface DeliverDeps {
     state: BotState;
     /** discord.js Client, or anything shaped like one (tests). */
     client: { guilds: { cache: { get(id: string): any }; fetch(id: string): Promise<any> }; user?: { id: string } | null };
-    /**
-     * Ask the model (the guild's selected model, in its persona) to relay the letter. `system`
-     * is appended to the persona prompt. No tools, no web search. Returns null/throws on failure.
-     */
-    compose(guildId: string, system: string, prompt: string): Promise<string | null>;
 }
 
 export interface DeliveryResult {
     messageId: string;
     channelId: string;
-    /** 'llm' when Jeeves wrote the message, 'raw' when the model failed and a plain note was posted. */
-    mode: 'llm' | 'raw';
+    /** Always 'raw': letters are posted as the raw embed, with no model-written commentary. */
+    mode: 'raw';
 }
 
 function canSend(channel: any, me: any): boolean {
@@ -66,18 +53,6 @@ export function resolveMailboxChannel(deps: DeliverDeps, guild: any): any | null
     candidates.push(guild.systemChannel);
     candidates.push(...texts);
     return candidates.find(c => canSend(c, me)) ?? null;
-}
-
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-        return await Promise.race([
-            promise,
-            new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), ms); })
-        ]);
-    } finally {
-        if (timer) clearTimeout(timer);
-    }
 }
 
 /** Post `letter` to the guild's mailbox channel. Throws MailboxError for client-visible problems. */
@@ -116,29 +91,16 @@ export async function deliverLetter(deps: DeliverDeps, guildId: string, letter: 
         parse = ['everyone'];
     }
 
-    let text: string | null = null;
-    try {
-        const prompt = buildLetterPrompt(letter, recipient);
-        text = await withTimeout(deps.compose(guildId, MAILBOX_SYSTEM_ADDENDUM, prompt), COMPOSE_TIMEOUT_MS);
-    } catch (error) {
-        console.error(`✉️ Mailbox: LLM relay failed for guild ${guildId}:`, (error as Error)?.message ?? error);
-    }
-    text = text ? neutralizeMassMentions(text.trim()) : null;
-    const fallback = !text;
-    if (!text) {
-        text = recipient.kind === 'jeeves'
-            ? 'A letter has arrived for me, though I cannot compose a reply just now. The particulars are below.'
-            : 'A letter has arrived, though I am unable to put it in my own words just now. The particulars are below.';
-    }
-    const prefix = recipient.kind === 'jeeves' ? '' : mention ? `${mention} ` : '';
-    let content = prefix + text;
-    if (content.length > CONTENT_LIMIT) content = `${content.slice(0, CONTENT_LIMIT - 1)}…`;
+    // No model call: the message carries only the recipient's mention (if any) above the raw
+    // letter embed, so no tokens are spent and nothing repeats the letter's contents.
+    const content = recipient.kind === 'jeeves' ? '' : mention;
 
     const sent = await channel.send({
-        content,
+        // Omit content entirely when there is no mention: the embed alone is the letter.
+        ...(content ? { content } : {}),
         embeds: [buildLetterEmbed(letter, tokenLabel)],
-        // Nothing but the intended recipient can be pinged, whatever the letter or model said.
+        // Nothing but the intended recipient can be pinged, whatever the letter says.
         allowedMentions: { parse, users: recipient.kind === 'jeeves' ? [] : users, roles: [], repliedUser: false }
     });
-    return { messageId: sent.id, channelId: channel.id, mode: fallback ? 'raw' : 'llm' };
+    return { messageId: sent.id, channelId: channel.id, mode: 'raw' };
 }

@@ -614,8 +614,7 @@ export class BotServer {
         }
         const deps = {
             state: this.state,
-            client: this.client,
-            compose: (guildId: string, system: string, prompt: string) => this.commands.composeMailboxMessage(guildId, system, prompt)
+            client: this.client
         };
         const server = createMailboxServer({
             state: this.state,

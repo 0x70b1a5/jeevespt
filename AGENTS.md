@@ -30,7 +30,7 @@ src/
     retired.ts       # Old command names → "has moved to …" redirects
     tasks.ts         # Scheduled task NL parser (hardcoded Claude haiku)
     …                # reminders, learning, reactions, translate, muse, …
-  mailbox/           # POST /mail/:guildId: http.ts (server), store.ts (token hashes, rate limits), letter.ts (validation, prompt, embed), deliver.ts (channel, mentions, LLM relay)
+  mailbox/           # POST /mail/:guildId: http.ts (server), store.ts (token hashes, rate limits), letter.ts (validation, embed), deliver.ts (channel, mentions; posts the raw embed only, no LLM)
   llm/generate.ts    # Multi-provider LLM: Claude + Grok + Poolside routing, agent loop
   llm/tools.ts       # Client-side agent tools (AGENT_TOOLS), e.g. fetch_webpage; people tools
   llm/typesafe.ts    # TypeSafe System One client (Jev): typed noul/choice/score judgments

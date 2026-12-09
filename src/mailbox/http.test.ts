@@ -35,7 +35,7 @@ describe('mailbox HTTP endpoint', () => {
         const b = createToken(state, '22222', 'beta', 'u');
         if (!a.ok || !b.ok) throw new Error('setup');
         token = a.token; otherToken = b.token;
-        deliver = jest.fn(async () => ({ messageId: 'm1', channelId: 'c1', mode: 'llm' }));
+        deliver = jest.fn(async () => ({ messageId: 'm1', channelId: 'c1', mode: 'raw' }));
         server = createMailboxServer({ state, deliver }, options);
         await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
     }
@@ -49,7 +49,7 @@ describe('mailbox HTTP endpoint', () => {
         await start();
         const res = await post(auth());
         expect(res.status).toBe(200);
-        expect(res.json).toEqual({ ok: true, messageId: 'm1', channelId: 'c1', guildId: '11111', delivery: 'llm' });
+        expect(res.json).toEqual({ ok: true, messageId: 'm1', channelId: 'c1', guildId: '11111', delivery: 'raw' });
         expect(deliver).toHaveBeenCalledWith('11111', letter, 'alpha');
         expect(getMailbox(state, '11111').tokens[0].lastUsedAt).toBeGreaterThan(0);
     });

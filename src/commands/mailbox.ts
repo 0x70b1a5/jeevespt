@@ -20,7 +20,7 @@ export function curlExample(guildId: string, token = '<token>'): string {
 }
 
 const USAGE =
-    '**Mailbox**: lets bots post letters that Jeeves reads out (administrators only).\n' +
+    '**Mailbox**: lets bots post letters as-is in a channel (administrators only).\n' +
     '• `!config mailbox` — show the settings\n' +
     '• `!config mailbox channel #chan` (or `channel clear`) — where letters are posted\n' +
     '• `!config mailbox everyone on|off` — whether a letter "to everyone" really pings @everyone (default off)\n' +

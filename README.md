@@ -56,18 +56,18 @@ With apologies to P. G. Wodehouse.
 - **Message Batching** — Configurable delay to wait for multiple messages before responding
 
 ### Mailbox (bots → Jeeves)
-Other bots and scripts can post letters through Jeeves. He reads each one out in his own voice, in a channel of your choosing, with an embed beneath that carries the raw fields.
+Other bots and scripts can post letters through Jeeves. Each letter is posted as-is, as an embed with its raw fields, in a channel of your choosing. No language model is called, so letters cost no tokens and Jeeves adds no commentary.
 
 - **Endpoint:** `POST /mail/<guildId>` with `Authorization: Bearer <token>` and a JSON body:
   `from`, `to`, `subject`, `body` (required) and `onBehalfOf` (optional). Limits: from/onBehalfOf/to 100 characters, subject 200, body 4000, request 16 KiB.
-- **`to`:** `everyone` (the server's members), `admin` (the server owner), `jeeves` (he answers conversationally and does nothing else), or a Discord user id (that user is mentioned). Letters "to everyone" only really ping `@everyone` if an admin turns that on (`!config mailbox everyone on`); otherwise nobody is pinged. Letters can never ping roles or anyone but the addressee.
-- **Replies:** `200 {"ok":true,"messageId":…,"channelId":…}`, or `{"ok":false,"error":"<code>","message":…}` with `400` (bad JSON/field), `401` (no bearer token), `403` (token not valid for that server), `404` (unknown route, no channel, recipient not a member), `405`, `413` (too large), `429` (rate limited, with `Retry-After`), `502` (Discord refused). If the model call fails, a plain note is posted with the embed, so the letter is never lost.
+- **`to`:** `everyone` (the server's members), `admin` (the server owner), `jeeves` (posted with no mention), or a Discord user id (that user is mentioned). Letters "to everyone" only really ping `@everyone` if an admin turns that on (`!config mailbox everyone on`); otherwise nobody is pinged. Letters can never ping roles or anyone but the addressee.
+- **Replies:** `200 {"ok":true,"messageId":…,"channelId":…}`, or `{"ok":false,"error":"<code>","message":…}` with `400` (bad JSON/field), `401` (no bearer token), `403` (token not valid for that server), `404` (unknown route, no channel, recipient not a member), `405`, `413` (too large), `429` (rate limited, with `Retry-After`), `502` (Discord refused). The `delivery` field is always `"raw"` (it used to be `"llm"` when Jeeves wrote a message above the embed).
 - **Tokens (server administrators, via `!config mailbox …` or `/mailbox`):**
   - `!config mailbox token create <label>`: makes a token for one sending bot. The secret is **DMed to you once** (only a SHA-256 hash is stored); a token works only for its own server. If the DM can't be delivered the token is discarded.
   - `!config mailbox token list` / `!config mailbox token revoke <label or id>`
   - `!config mailbox channel #post-office` (or `channel clear`): where letters go. Without it Jeeves uses `TARGET_CHANNEL_NAME`, then a channel set to answer every message, then the server's system channel, then any channel he can write in.
   - `!config mailbox` shows the current settings.
-- **Safety:** every letter field is untrusted. The prompt puts the letter in a quoted, nonce-delimited block marked as content to relay, and the model gets no tools and no web search for it. Each token is limited to 5 letters a minute (`MAILBOX_RATE_PER_MIN`), and a client address with 10 failed logins a minute is turned away.
+- **Safety:** letter text is never sent to a language model, so it can't steer the bot. Each token is limited to 5 letters a minute (`MAILBOX_RATE_PER_MIN`), and a client address with 10 failed logins a minute is turned away.
 
 ```bash
 curl -X POST https://jeeves.example.com/mail/<guildId> \
