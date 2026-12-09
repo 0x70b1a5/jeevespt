@@ -1,7 +1,7 @@
 Sitelen Studio renderer, vendored for the jeevespt /sitelen command.
 
 Source:  /root/project-sitelen  (GitHub 0x70b1a5/project-sitelen)
-Commit:  638d251331f969ffb3b83a66d56bd90542c0770f  "Gabel's mama (the old one kept as mama2); apostrophes turn a word a quarter turn each"
+Commit:  b69c84c9f47bd07c5bb4e9f6756d86e0271d779d  "Congruent layout: glyphs in a row come out the same size, with hats left out of every size"
 
 From project-sitelen/src/, renamed .js -> .mjs so Node loads them as ES modules:
   utterance  art  catalog  glyphs  ornaments  model  export

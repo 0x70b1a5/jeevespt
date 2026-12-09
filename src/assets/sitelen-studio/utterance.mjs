@@ -8,7 +8,7 @@
 // square, so the result is the same shape at every size and is scaled as a
 // whole afterwards.
 import { catalog, glyphs } from './catalog.mjs';
-import { detailFactor, frameSides, hatted } from './art.mjs';
+import { detailFactor, frameSides, hatExtent, hatted, withHat } from './art.mjs';
 
 export const UNIT = 120;
 export const DEFAULT_GAP = 4; // space between neighbouring glyphs, in design units
@@ -28,8 +28,15 @@ const FRAME_PAD = 12;         // the padding included in INSETS below
 // then on to the next on the right, the way the glyphs themselves read.
 // `ragged` leaves each sentence its own natural width, rather than drawing
 // every one as wide as the widest for straight edges.
-const options = ({ gap = DEFAULT_GAP, lock = false, hats = true, expand = false, stacks = 1, ragged = false } = {}) =>
-  ({ gap, lock, hats, expand, ragged, stacks: Math.max(1, Math.round(stacks) || 1), stretch: lock ? 1 : MAX_STRETCH });
+// `congruent` makes glyphs side by side in a row come out the same size:
+// a plain word and a container around a single glyph get the same share of
+// the row's width (a frame takes its room from inside its share, instead
+// of adding to it), and a plain word beside a container fills the row's
+// height rather than stopping short at the stretch limit (unless shapes are
+// locked). Hats are left out of every size: the frames of a row line up
+// and the hats stand above and beside them.
+const options = ({ gap = DEFAULT_GAP, lock = false, hats = true, expand = false, stacks = 1, ragged = false, congruent = true } = {}) =>
+  ({ gap, lock, hats, expand, ragged, congruent: congruent !== false, stacks: Math.max(1, Math.round(stacks) || 1), stretch: lock ? 1 : MAX_STRETCH });
 
 /**
  * Split blocks of the given heights, in order, into at most `k` runs so the
@@ -59,13 +66,21 @@ function balance(heights, k, gap) {
  * square covers min(aspect, 1 / aspect) of it. Containers are re-measured
  * around their re-weighed contents.
  */
-function byNaturalSize(unit) {
+function byNaturalSize(unit, congruent = false) {
   if (unit.children) {
     // Around a single glyph, a container takes that glyph's natural shape:
     // o[kama] is a word wide and shorter than o[lukin], not smaller all round.
-    const kids = unit.children.map(byNaturalSize),
-      c = { ...box(unit.glyph, kids, kids.length === 1 ? [kids[0].across, kids[0].down] : null), kind: unit.kind };
-    return { ...c, across: Math.sqrt(c.weight * c.aspect), down: Math.sqrt(c.weight / c.aspect) };
+    const kids = unit.children.map(k => byNaturalSize(k, congruent)),
+      // (a container inside it asks for room for its own frame too)
+      room = kids.length === 1 ? Math.sqrt((kids[0].area ?? kids[0].weight) / kids[0].weight) : 1,
+      content = kids.length === 1 ? [kids[0].across * room, kids[0].down * room] : null,
+      c = { ...(congruent ? congruentBox(unit.glyph, kids, content) : box(unit.glyph, kids, content)), kind: unit.kind };
+    // Congruent: around a single glyph, a container shares out room as that
+    // glyph alone would, whatever its frame's own shape.
+    const single = congruent && kids.length === 1;
+    return { ...c, across: single ? kids[0].across : Math.sqrt(c.weight * c.aspect), down: single ? kids[0].down : Math.sqrt(c.weight / c.aspect),
+      // Congruent: the width the container needs, frame and all, for the sentence's natural width.
+      ...(c.area ? { reach: Math.sqrt(c.area * c.aspect) } : {}) };
   }
   // Its share of room shrinks, but a distorted or shrunken narrow word still
   // matters as much as any other: the cost keeps the original weight.
@@ -150,6 +165,37 @@ function box(glyph, children, contentSize = null) {
     w = (contentSize ? contentSize[0] * UNIT : side) + l + r,
     h = (contentSize ? contentSize[1] * UNIT : side) + t + b;
   return { glyph, kind: 'container', children, weight: w * h / (UNIT * UNIT), aspect: w / h };
+}
+
+/**
+ * A container measured for congruent layout: it weighs what its contents
+ * weigh, so the frame takes its room from inside the container's share
+ * instead of adding to it, and a container around one glyph is as large as
+ * a plain word. Its shape still allows for the frame, but not for the hat,
+ * which stands outside it. (A "la" context keeps its framed weight: it does
+ * not sit in a row among the words, but spans the top of its sentence.)
+ */
+function congruentBox(glyph, children, contentSize = null) {
+  // What the contents need, frames of their own included.
+  const needs = children.map(c => ({ weight: c.area ?? c.weight })),
+    framed = { ...box(glyph, needs, contentSize), children };
+  if (glyph === 'tp-c-la') return framed;
+  const content = children.reduce((sum, c) => sum + c.weight, 0),
+    side = Math.sqrt(needs.reduce((sum, c) => sum + c.weight, 0)) * UNIT,
+    [l, r, t, b] = INSETS[glyph],
+    [hatTop, hatRight] = hatExtent(glyph, 1e4, 1e4),
+    w = (contentSize ? contentSize[0] * UNIT : side) + l + Math.max(FRAME_PAD, r - hatRight),
+    h = (contentSize ? contentSize[1] * UNIT : side) + Math.max(FRAME_PAD, t - hatTop) + b;
+  // `area` keeps the framed size: the sentence still takes room for the frames,
+  // so the contents stay as legible as ever; only the shares among the row's
+  // glyphs go by `weight`.
+  return { ...framed, weight: content, area: framed.weight, aspect: w / h };
+}
+
+/** Units measured for congruent layout, the way `layout` will arrange them. */
+function congruentUnit(unit) {
+  if (!unit.children) return unit;
+  return congruentBox(unit.glyph, unit.children.map(congruentUnit));
 }
 
 /** Split a name into syllable glyph names, or null if it is not spellable. */
@@ -397,6 +443,52 @@ function arrange(units, x, y, w, h, sizing = null) {
   return best;
 }
 
+/**
+ * Cells that share a row: the same top and height, one after the next.
+ */
+function rowsOf(cells) {
+  const rows = [];
+  for (const cell of [...cells].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const row = rows.find(r => Math.abs(r[0].y - cell.y) < .5 && Math.abs(r[0].h - cell.h) < .5 && Math.abs(r.at(-1).x + r.at(-1).w - cell.x) < .5);
+    if (row) row.push(cell); else rows.push([cell]);
+  }
+  return rows;
+}
+
+/**
+ * Congruent mode's pass over the packed cells. In each row, the room for
+ * the hats of its containers is set aside (above them, and beside the ones
+ * with a hat at the right) and the rest is shared out as before: so every
+ * frame, and every plain word beside one, is the same height, and a word
+ * and a container around one glyph the same width, with the hats standing
+ * outside both. Cells come back as the frames' own (plus `lane`, the width
+ * reserved at a cell's right for its hat); `beside` collects the plain
+ * words that share a row with a container.
+ */
+function congruentRows(cells, beside) {
+  const adjusted = new Map();
+  for (const row of rowsOf(cells)) {
+    // A cell with a hat may end up wider than it was cut: allow for that.
+    const spare = row.reduce((sum, c) => sum + (c.unit.children ? hatExtent(c.unit.glyph, c.w, c.h)[1] : 0), 0),
+      hats = row.map(c => c.unit.children ? hatExtent(c.unit.glyph, c.w + spare, c.h) : [0, 0]),
+      top = Math.min(Math.max(...hats.map(([t]) => t)), row[0].h * .3),
+      lanes = hats.map(([, r], i) => Math.min(r, row[i].w * .3)),
+      total = row.reduce((sum, c) => sum + c.w, 0),
+      frames = total - lanes.reduce((sum, v) => sum + v, 0),
+      hasContainer = row.some(c => c.unit.children);
+    let x = row[0].x;
+    row.forEach((c, i) => {
+      const wide = c.w / total * frames + lanes[i],
+        next = { ...c, x, y: c.y + top, w: wide, h: c.h - top, lane: lanes[i], top };
+      x += wide;
+      if (hasContainer && !c.unit.children) beside.add(next);
+      adjusted.set(c, next);
+    });
+  }
+  // Back in reading order, which the glyphs are drawn and read in.
+  return cells.map(c => adjusted.get(c));
+}
+
 // Turn packed cells into items, recursing into containers. Items are
 // { glyph, kind, x, y, w, h, parent } in design units; parent indexes items.
 function place(units, x, y, w, h, parent, items, opts) {
@@ -409,16 +501,24 @@ function place(units, x, y, w, h, parent, items, opts) {
   h = Math.max(1, h - reach * 2);
   // Expanded, the arrangement also weighs how large each word comes out.
   const sizing = opts.expand ? { limit, ideal: w * h / units.reduce((s, u) => s + u.weight, 0) } : null;
-  for (const cell of arrange(units, x, y, w, h, sizing).cells) {
+  let cells = arrange(units, x, y, w, h, sizing).cells;
+  // Congruent: line each row's frames up, with hats left out.
+  const beside = new Set();
+  if (opts.congruent) cells = congruentRows(cells, beside);
+  for (const cell of cells) {
     const { unit } = cell;
     let cx = cell.x + gap / 2,
       cy = cell.y + gap / 2,
-      cw = Math.max(1, cell.w - gap),
+      cw = Math.max(1, cell.w - (cell.lane || 0) - gap),
       ch = Math.max(1, cell.h - gap);
     if (!unit.children) {
       // Stretch a word towards its cell, but only so far; centre the rest.
+      // Congruent, a word in a row with a container fills its cell (shapes
+      // locked excepted), so it is as tall and wide as the frame beside it.
       const stretch = cw / ch / unit.aspect;
-      if (stretch > limit) {
+      if (opts.congruent && !opts.lock && beside.has(cell)) {
+        // fills the cell
+      } else if (stretch > limit) {
         const fitted = ch * unit.aspect * limit;
         cx += (cw - fitted) / 2;
         cw = fitted;
@@ -428,6 +528,20 @@ function place(units, x, y, w, h, parent, items, opts) {
         ch = fitted;
       }
     }
+    // Congruent, the cell is the frame; the hat stands outside it, into the
+    // room kept for it, so the box that draws the glyph is a little larger.
+    if (opts.congruent && unit.children) {
+      let whole = withHat(unit.glyph, cw, ch);
+      // Never reach out of the room kept for the hat: shrink the frame if need be.
+      for (let k = 0; k < 4 && (whole.top > cell.top + .01 || whole.right > cell.lane + .01); k++) {
+        ch = Math.max(1, ch - Math.max(0, whole.top - cell.top));
+        cw = Math.max(1, cw - Math.max(0, whole.right - cell.lane));
+        whole = withHat(unit.glyph, cw, ch);
+      }
+      cy -= whole.top;
+      cw = whole.w;
+      ch = whole.h;
+    }
     items.push({ glyph: unit.glyph, kind: unit.kind, x: cx, y: cy, w: cw, h: ch, parent, ...(unit.turn ? { turn: unit.turn } : {}) });
     if (unit.children) {
       const [l, r, t, b] = insets(unit.glyph, cw, ch, gap, hats);
@@ -436,7 +550,9 @@ function place(units, x, y, w, h, parent, items, opts) {
   }
 }
 
-const sentenceWeight = sentence => sentence.units.reduce((sum, u) => sum + u.weight, 0);
+// The room a sentence takes: its units' framed sizes (`area` where congruent
+// layout has set one apart from the `weight` that shares a row out).
+const sentenceWeight = sentence => sentence.units.reduce((sum, u) => sum + (u.area ?? u.weight), 0);
 
 /** The widest useful width, in word-widths, for a parsed utterance. */
 export function maxColumns(parsed) {
@@ -458,10 +574,11 @@ export function layout(parsed, columns, settings) {
   // as wide as the widest, keeping their heights, so the block's edges are
   // straight rather than jagged.
   const sized = parsed.sentences.map(original => {
-    const sentence = opts.expand ? { ...original, units: original.units.map(byNaturalSize) } : original,
+    const sentence = opts.expand ? { ...original, units: original.units.map(u => byNaturalSize(u, opts.congruent)) }
+      : opts.congruent ? { ...original, units: original.units.map(congruentUnit) } : original,
       weight = sentenceWeight(sentence),
       // Expanded, a sentence is as wide as its glyphs naturally are, side by side.
-      natural = opts.expand ? sentence.units.reduce((sum, u) => sum + u.across, 0) : weight,
+      natural = opts.expand ? sentence.units.reduce((sum, u) => sum + (u.reach ?? u.across), 0) : weight,
       w = Math.min(Math.max(1, columns), Math.max(opts.expand ? .25 : 1, natural)) * UNIT;
     return { sentence, w, h: weight * UNIT * UNIT / w };
   });
@@ -508,7 +625,7 @@ export function layout(parsed, columns, settings) {
     tallest = Math.max(tallest, y - sentenceGap);
     x += widths[c] + columnGap;
   });
-  return { w: x - columnGap, h: tallest, items, lock: opts.lock, hats: opts.hats };
+  return { w: x - columnGap, h: tallest, items, lock: opts.lock, hats: opts.hats, congruent: opts.congruent };
 }
 
 /**

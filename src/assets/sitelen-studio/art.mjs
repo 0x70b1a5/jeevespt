@@ -244,9 +244,12 @@ function halo(markup) {
 
 // A separate ornament sits on top of a plain rounded box that takes the size.
 // `part` is 'all', or 'body' / 'hat' to draw the box and ornament apart.
+// Source width of each ornament, and how far down it its box begins.
+const CROWNS = { 'tp-c-o': [273, 43], 'tp-c-sama': [134, 28], 'tp-c-tan': [134, 24] };
+const crownScale = (glyph, w, h) => Math.min(.72, (w - 8) / (CROWNS[glyph] || CROWNS['tp-c-tan'])[0], (h - 12) / 100);
 function crownContainer(glyph, w, h, part = 'all') {
-  const [sourceWidth, top] = glyph === 'tp-c-o' ? [273, 43] : glyph === 'tp-c-sama' ? [134, 28] : [134, 24];
-  const scale = Math.min(.72, (w - 8) / sourceWidth, (h - 12) / 100);
+  const [sourceWidth, top] = CROWNS[glyph] || CROWNS['tp-c-tan'];
+  const scale = crownScale(glyph, w, h);
   const y = top * scale + 3;
   return `<g class="glyph-ink">` +
     (part === 'hat' ? '' : `<rect data-part="body" data-closed="" fill="white" x="2" y="${y}" width="${Math.max(1, w - 4)}" height="${Math.max(1, h - y - 2)}" rx="${Math.min(24, w / 5, (h - y) / 4)}"/>`) +
@@ -338,6 +341,32 @@ export function frameSides(glyph, w, h) {
   return glyphs[glyph] && TWO_BAND[glyph] ? frameLayout(glyph, w, h).sides : [0, 0];
 }
 
+/**
+ * How far a container's hat stands out past its frame, above and to the
+ * right, in a box of w × h (the hat included). The ornaments of o, tan, and
+ * sama sit on top of their frame; the corner hats of lon and tawa stick out
+ * at the top right. The hats of poka and kepeken are part of their frame:
+ * they stand out by nothing. Used to leave hats out of a glyph's size.
+ */
+export function hatExtent(glyph, w, h) {
+  if (CROWNS[glyph]) return [CROWNS[glyph][1] * crownScale(glyph, w, h), 0];
+  const stands = HAT_STANDS[glyph];
+  if (!stands || !(stands[0] || stands[1]) || !glyphs[glyph]) return [0, 0];
+  const { scale } = frameLayout(glyph, w, h);
+  return [stands[0] * scale, stands[1] * scale];
+}
+
+/**
+ * The whole box of a container whose frame (hat left out) is bw × bh:
+ * { w, h, top, right }, the box reaching `top` above and `right` beyond the
+ * frame. A hat's reach depends on the box's size, so this settles it.
+ */
+export function withHat(glyph, bw, bh) {
+  let top = 0, right = 0;
+  for (let i = 0; i < 5; i++) [top, right] = hatExtent(glyph, bw + right, bh + top);
+  return { w: bw + right, h: bh + top, top, right };
+}
+
 // ---------------------------------------------------------------- hats
 //
 // A hat is the part of a container that can sit on top of its contents:
@@ -374,6 +403,16 @@ const HAT_SOURCES = {
 
 // The hat cut out of each source, and the body that remains without it.
 const hats = {};
+const HAT_STANDS = {};
+/** The bounding box of every shape in some markup, or null. */
+function markupBounds(markup) {
+  let all = null;
+  for (const m of markup.matchAll(/<(path|ellipse|circle|rect|polygon|polyline|line)\b([^>]*)>/g)) {
+    const b = bounds(m[1], m[2]);
+    if (b) all = all ? [Math.min(all[0], b[0]), Math.min(all[1], b[1]), Math.max(all[2], b[2]), Math.max(all[3], b[3])] : b;
+  }
+  return all;
+}
 for (const [glyph, spec] of Object.entries(HAT_SOURCES)) {
   let body = bodies[glyph],
     hat = '';
@@ -392,6 +431,10 @@ for (const [glyph, spec] of Object.entries(HAT_SOURCES)) {
     body = body.slice(0, from) + body.slice(stop);
   }
   hats[glyph] = { body, hat: `${spec.wrap}${spec.before || ''}${hat}${spec.after || ''}</g>` };
+  // How far the hat stands out past the frame's top and right edges, in
+  // source units: the part of the hat's reach that the bare frame lacks.
+  const frame = markupBounds(body), reach = markupBounds(hat);
+  HAT_STANDS[glyph] = frame && reach ? [Math.max(0, frame[1] - reach[1]), Math.max(0, reach[2] - frame[2])] : [0, 0];
 }
 
 // Underlays go in last, so the hat markers above match the source shapes.

@@ -54,6 +54,8 @@ async function main() {
         { name: 'la-noexpand', text: 'tenpo ni la mi tawa tomo.', args: ['expand=false'] },
         { name: 'multi-ragged', text: 'mi moku. sina lape. ona li tawa tomo. jan li pona.', args: ['straight_edges=false', 'columns=2'] },
         { name: 'lon-nohats', text: 'ona li lon tomo. jan o kama. mi tawa tomo.', args: ['hats_on_top=false'] },
+        { name: 'la-notcongruent', text: 'tenpo ni la mi tawa tomo.', args: ['congruent=false'] },
+        { name: 'hats-congruent', text: 'mi tan tomo. ona li lon tomo. mi kepeken ilo. o kama! sina poka mi.' },
         { name: 'combo', text: 'tenpo pini la mi moku e kili. tenpo ni la mi lape. jan Pona li kama.', args: ['columns=2', 'width=3', 'spacing=10', 'expand=false', 'hats_on_top=false'] },
     ];
     let allOk = true;
@@ -61,7 +63,7 @@ async function main() {
         const split = splitCmd([...(c.args ?? []), ...c.text.split(' ')]);
         const r = await renderSitelenSvg(split.text, split.options);
         const o = r.options;
-        const look = { gap: o.spacing, lock: o.lock_shapes, hats: o.hats_on_top, expand: o.expand, stacks: o.columns, ragged: !o.straight_edges };
+        const look = { gap: o.spacing, lock: o.lock_shapes, hats: o.hats_on_top, expand: o.expand, stacks: o.columns, ragged: !o.straight_edges, congruent: o.congruent };
         const theirs = await studioSvg(split.text, o.width, look);
         const same = r.svg === theirs;
         const png = await renderSitelenPng(split.text, split.options);

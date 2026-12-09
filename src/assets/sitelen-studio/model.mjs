@@ -181,6 +181,8 @@ export function validateDocument(value, catalog) {
         gap: Number.isFinite(n.gap) && n.gap >= -100 && n.gap <= 100 ? n.gap : 8,
         lock: !!n.lock,
         hats: n.hats !== false,
+        // Congruent layout came later: an utterance saved without it was laid out the old way.
+        congruent: n.congruent === true,
         ...(n.expand ? { expand: true } : {}),
         ...(n.ragged ? { ragged: true } : {}),
         ...(Number.isInteger(n.stacks) && n.stacks > 1 && n.stacks <= 20 ? { stacks: n.stacks } : {})

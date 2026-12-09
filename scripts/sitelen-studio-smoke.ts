@@ -18,14 +18,22 @@ async function studioSvg(text: string): Promise<string> {
     const page = { ...model.PAGE };
     const margin = Math.min(32, page.width / 8, page.height / 8);
     const area = { x: margin, y: margin, w: page.width - margin * 2, h: page.height - margin * 2 };
-    const { columns, scale, layout: result } = utterance.fit(parsed, area.w, area.h, {});
+    // The /sitelen defaults: width and columns from the glyph count (leaf glyphs, footer excluded), spacing 4,
+    // expand / straight edges / hats on top / congruent on, shapes unlocked. (Not the Studio's Auto fit.)
+    const probe = utterance.layout(parsed, 1, {});
+    const parents = new Set(probe.items.map((i: any) => i.parent).filter((p: number) => p >= 0));
+    const leaves = probe.items.filter((it: any, i: number) => it.kind !== 'footer' && !parents.has(i)).length;
+    const root = Math.floor(Math.sqrt(leaves)), columns = Math.max(1, root);
+    const look = { gap: 4, lock: false, hats: true, expand: true, stacks: Math.max(1, Math.floor(root / 4)), ragged: false, congruent: true };
+    const result = utterance.layout(parsed, columns, look);
+    const scale = Math.min(area.w / result.w, area.h / result.h);
     const world = {
         x: area.x + (area.w - result.w * scale) / 2,
         y: area.y + (area.h - result.h * scale) / 2,
         w: result.w * scale,
         h: result.h * scale
     };
-    const group = { id: 'g', glyph: 'group', kind: 'container', parentId: null, ...world, locked: false, text, cols: columns, fit: true };
+    const group = { id: 'g', glyph: 'group', kind: 'container', parentId: null, ...world, locked: false, text, cols: columns, fit: false, ...look };
     return exportMod.svgMarkup({ nodes: utterance.groupNodes(group, result, scale), title: '', page });
 }
 

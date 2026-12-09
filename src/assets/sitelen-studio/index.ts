@@ -41,6 +41,7 @@ export interface SitelenRender {
  *   expand        -> expand  (Expand)
  *   straight_edges-> !ragged (Straight edges on = ragged off)
  *   hats_on_top   -> hats    (Hats on top)
+ *   congruent     -> congruent (Congruent: glyphs in a row come out the same size, hats left out of sizes)
  * Any field left out gets the default below (computed from the glyph count for width and columns).
  */
 export interface SitelenOptions {
@@ -51,6 +52,7 @@ export interface SitelenOptions {
     expand?: boolean;
     straight_edges?: boolean;
     hats_on_top?: boolean;
+    congruent?: boolean;
 }
 
 /** The settings actually used for a render, after defaults, plus the glyph count they came from. */
@@ -62,11 +64,12 @@ export interface ResolvedSitelenOptions {
     expand: boolean;
     straight_edges: boolean;
     hats_on_top: boolean;
+    congruent: boolean;
     glyphs: number;
 }
 
 /** Defaults fixed by the user: spacing 4, lock shapes off, expand / straight edges / hats on top on. */
-export const SITELEN_FIXED_DEFAULTS = { spacing: 4, lock_shapes: false, expand: true, straight_edges: true, hats_on_top: true };
+export const SITELEN_FIXED_DEFAULTS = { spacing: 4, lock_shapes: false, expand: true, straight_edges: true, hats_on_top: true, congruent: true };
 
 /**
  * Computed defaults from the number of drawn glyphs n:
@@ -113,6 +116,7 @@ export async function renderSitelenSvg(text: string, opts: SitelenOptions = {}):
         expand: opts.expand ?? SITELEN_FIXED_DEFAULTS.expand,
         straight_edges: opts.straight_edges ?? SITELEN_FIXED_DEFAULTS.straight_edges,
         hats_on_top: opts.hats_on_top ?? SITELEN_FIXED_DEFAULTS.hats_on_top,
+        congruent: opts.congruent ?? SITELEN_FIXED_DEFAULTS.congruent,
         glyphs
     };
     // Keep within the Studio's slider ranges: Width 1.., Columns 1.., Spacing -16..24.
@@ -123,6 +127,7 @@ export async function renderSitelenSvg(text: string, opts: SitelenOptions = {}):
         gap: used.spacing,
         lock: used.lock_shapes,
         hats: used.hats_on_top,
+        congruent: used.congruent,
         expand: used.expand,
         stacks: used.columns,
         ragged: !used.straight_edges

@@ -86,7 +86,7 @@ async function generateGlam(
  * args. Any token `name=value` whose name is one of the layout settings is taken out of the text;
  * everything else is the toki pona text.
  */
-const SETTING_NAMES = ['columns', 'width', 'spacing', 'lock_shapes', 'expand', 'straight_edges', 'hats_on_top'] as const;
+const SETTING_NAMES = ['columns', 'width', 'spacing', 'lock_shapes', 'expand', 'straight_edges', 'hats_on_top', 'congruent'] as const;
 type SettingName = typeof SETTING_NAMES[number];
 
 function parseBoolean(value: string): boolean | null {
@@ -138,7 +138,8 @@ export const sitelenCommand: Command = {
         { name: 'lock_shapes', description: 'Keep every word at its natural shape (Studio: Lock shapes). Default false', type: 'boolean', required: false, named: true },
         { name: 'expand', description: 'Size cells by natural glyph size (Studio: Expand). Default true', type: 'boolean', required: false, named: true },
         { name: 'straight_edges', description: 'Draw all sentences as wide as the widest (Studio: Straight edges). Default true', type: 'boolean', required: false, named: true },
-        { name: 'hats_on_top', description: 'Draw container hats over their contents (Studio: Hats on top). Default true', type: 'boolean', required: false, named: true }
+        { name: 'hats_on_top', description: 'Draw container hats over their contents (Studio: Hats on top). Default true', type: 'boolean', required: false, named: true },
+        { name: 'congruent', description: 'Glyphs in a row come out the same size; hats not counted (Studio: Congruent). Default true', type: 'boolean', required: false, named: true }
     ],
     examples: [
         '!sitelen toki pona li pona',
