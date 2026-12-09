@@ -94,6 +94,28 @@ export type BotMode = 'jeeves' | 'tokipona' | 'whisper' | 'customprompt' | 'lugs
 export const THINKING_EFFORTS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type ThinkingEffort = typeof THINKING_EFFORTS[number];
 
+/** One sending credential for the mailbox endpoint. Only the SHA-256 hash of the secret is stored. */
+export interface MailboxToken {
+    /** Short public id, shown in `!config mailbox token list`; usable to revoke. */
+    id: string;
+    /** Human label, e.g. the bot that holds the token. Unique per guild (case-insensitive). */
+    label: string;
+    /** Hex SHA-256 of the plaintext token. */
+    hash: string;
+    createdAt: number;
+    createdBy: string;
+    lastUsedAt?: number;
+}
+
+/** Per-guild settings of the mailbox (POST /mail/:guildId) feature; see src/mailbox/. */
+export interface MailboxConfig {
+    /** Channel letters are posted in; unset falls back to the bot's usual channel. */
+    channelId?: string;
+    /** Letters "to everyone" ping @everyone only when this is on. */
+    allowEveryone: boolean;
+    tokens: MailboxToken[];
+}
+
 export interface BotConfig {
     mode: BotMode;
     messageLimit: number;
@@ -141,6 +163,8 @@ export interface BotConfig {
      * may share the default object.
      */
     channelSettings: Record<string, Record<string, boolean>>;
+    /** Mailbox endpoint settings. Replace, never mutate: configs may share the default object. */
+    mailbox: MailboxConfig;
 }
 
 // Valid Anthropic Claude models

@@ -61,7 +61,8 @@ export class BotState {
         ambientEverywhere: false,
         ambientShadow: false,
         contextResetAt: 0,
-        channelSettings: {}
+        channelSettings: {},
+        mailbox: { allowEveryone: false, tokens: [] }
     };
 
     constructor() {
@@ -90,6 +91,11 @@ export class BotState {
         }
 
         return config;
+    }
+
+    /** The stored config, or undefined: unlike getConfig this never creates one (safe for untrusted ids). */
+    peekConfig(id: string, isDM: boolean): BotConfig | undefined {
+        return (isDM ? this.userConfigs : this.guildConfigs).get(id);
     }
 
     updateConfig(id: string, isDM: boolean, updates: Partial<BotConfig>): void {

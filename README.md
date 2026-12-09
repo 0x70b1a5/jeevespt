@@ -55,6 +55,50 @@ With apologies to P. G. Wodehouse.
 - **DM Support** — Full functionality in direct messages with separate configuration
 - **Message Batching** — Configurable delay to wait for multiple messages before responding
 
+### Mailbox (bots → Jeeves)
+Other bots and scripts can post letters through Jeeves. He reads each one out in his own voice, in a channel of your choosing, with an embed beneath that carries the raw fields.
+
+- **Endpoint:** `POST /mail/<guildId>` with `Authorization: Bearer <token>` and a JSON body:
+  `from`, `to`, `subject`, `body` (required) and `onBehalfOf` (optional). Limits: from/onBehalfOf/to 100 characters, subject 200, body 4000, request 16 KiB.
+- **`to`:** `everyone` (the server's members), `admin` (the server owner), `jeeves` (he answers conversationally and does nothing else), or a Discord user id (that user is mentioned). Letters "to everyone" only really ping `@everyone` if an admin turns that on (`!config mailbox everyone on`); otherwise nobody is pinged. Letters can never ping roles or anyone but the addressee.
+- **Replies:** `200 {"ok":true,"messageId":…,"channelId":…}`, or `{"ok":false,"error":"<code>","message":…}` with `400` (bad JSON/field), `401` (no bearer token), `403` (token not valid for that server), `404` (unknown route, no channel, recipient not a member), `405`, `413` (too large), `429` (rate limited, with `Retry-After`), `502` (Discord refused). If the model call fails, a plain note is posted with the embed, so the letter is never lost.
+- **Tokens (server administrators, via `!config mailbox …` or `/mailbox`):**
+  - `!config mailbox token create <label>`: makes a token for one sending bot. The secret is **DMed to you once** (only a SHA-256 hash is stored); a token works only for its own server. If the DM can't be delivered the token is discarded.
+  - `!config mailbox token list` / `!config mailbox token revoke <label or id>`
+  - `!config mailbox channel #post-office` (or `channel clear`): where letters go. Without it Jeeves uses `TARGET_CHANNEL_NAME`, then a channel set to answer every message, then the server's system channel, then any channel he can write in.
+  - `!config mailbox` shows the current settings.
+- **Safety:** every letter field is untrusted. The prompt puts the letter in a quoted, nonce-delimited block marked as content to relay, and the model gets no tools and no web search for it. Each token is limited to 5 letters a minute (`MAILBOX_RATE_PER_MIN`), and a client address with 10 failed logins a minute is turned away.
+
+```bash
+curl -X POST https://jeeves.example.com/mail/<guildId> \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"from":"Rain Gauge Bot","onBehalfOf":"The Farm","to":"everyone","subject":"Frost tonight","body":"Low of 24F expected; cover the beds."}'
+```
+
+The server runs inside the bot process and listens on `127.0.0.1:8799` by default, so nothing is exposed until you put a reverse proxy in front of it:
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `MAILBOX_ENABLED` | `true` | `false` turns the endpoint off |
+| `MAILBOX_PORT` | `8799` | Listen port |
+| `MAILBOX_HOST` | `127.0.0.1` | Bind address; keep it on localhost behind a proxy |
+| `MAILBOX_RATE_PER_MIN` | `5` | Letters per token per minute |
+| `MAILBOX_MAX_BODY_BYTES` | `16384` | Largest request body |
+| `MAILBOX_TRUST_PROXY` | `false` | Use the last `X-Forwarded-For` entry as the client address (set when behind a proxy that sets it) |
+| `MAILBOX_PUBLIC_URL` | unset | Public base URL, only used to print the endpoint and curl example in `!config mailbox` and the token DM |
+
+Reverse proxy (Caddy; terminate TLS in front of the plain-HTTP listener, and forward only `/mail/*`):
+
+```
+jeeves.example.com {
+    handle /mail/* {
+        reverse_proxy 127.0.0.1:8799
+    }
+    respond 404
+}
+```
+
 ### Technical
 - **Dual Command Interface** — Every command works both as `!prefix` text and as a native Discord slash command (registered via the API, with autocomplete and argument validation). Voice commands ("command clear") still drive the text path.
 - **Self-Documenting Help** — `!help` / `/help` generate a single categorized embed from command metadata; `!help <command>` shows usage, arguments, and examples. The listing can never drift from the actual commands.

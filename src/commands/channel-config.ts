@@ -1,6 +1,7 @@
 import { Command, CommandContext, CommandDependencies } from './types';
 import { commandUtils } from './utils';
 import { BotConfig, ResponseFrequency } from '../state';
+import { mailboxCommand } from './mailbox';
 
 const VALID_FREQUENCIES = ['all', 'ambient', 'mentions', 'none'] as const;
 
@@ -39,8 +40,13 @@ export const configCommand: Command = {
             ]
         }
     ],
-    examples: ['!config', '!config #general ambient', '!config #random mentions'],
+    examples: ['!config', '!config #general ambient', '!config #random mentions', '!config mailbox (letters from bots; see !mailbox)'],
     async execute(ctx: CommandContext, deps: CommandDependencies) {
+        // `!config mailbox ...` manages the bot-to-Jeeves mailbox (commands/mailbox.ts).
+        if (ctx.args[0]?.toLowerCase() === 'mailbox') {
+            await mailboxCommand.execute({ ...ctx, args: ctx.args.slice(1) }, deps);
+            return;
+        }
         // Show current configuration if no args
         if (ctx.args.length === 0) {
             await showChannelConfiguration(ctx, deps);
@@ -56,7 +62,8 @@ export const configCommand: Command = {
                 `Example: \`!config #general all\` - respond to every message in #general\n` +
                 `Example: \`!config #chat ambient\` - join in when there's something worth saying\n` +
                 `Example: \`!config #random mentions\` - only respond when mentioned in #random\n` +
-                `Example: \`!config #off-topic none\` - ignore messages in #off-topic`
+                `Example: \`!config #off-topic none\` - ignore messages in #off-topic\n` +
+                `Mailbox for bot letters (admins): \`!config mailbox\` shows its commands`
             );
             return;
         }

@@ -14,6 +14,9 @@ import { Anthropic } from '@anthropic-ai/sdk';
 import dotenv from 'dotenv';
 import { ElevenLabs } from './elevenlabs';
 import { shutdownBrowser } from './getWebpage';
+import { createMailboxServer, listenMailbox } from './mailbox/http';
+import { deliverLetter } from './mailbox/deliver';
+import type http from 'http';
 import { BedrockClientLike, createBedrockClient, bedrockRegion } from './llm/bedrock';
 dotenv.config();
 
@@ -27,6 +30,7 @@ export class BotServer {
     /** Amazon Bedrock (Ergo) via IAM; undefined until AWS credentials are in .env */
     private bedrock?: BedrockClientLike;
     private elevenLabs: ElevenLabs;
+    private mailboxServer: http.Server | null = null;
     private commands: CommandHandler;
     private museTimers: Map<string, {
         timer: NodeJS.Timeout;
@@ -213,6 +217,7 @@ export class BotServer {
         //     }
         // }
 
+        this.mailboxServer?.close();
         await shutdownBrowser();
 
         this.client.destroy();
@@ -248,6 +253,7 @@ export class BotServer {
             await registerSlashCommands(this.client, registry.getCommands());
             // Disabled: online/offline messages
             // await this.sendWelcomeMessage();
+            await this.startMailbox();
         });
 
         this.client.on('interactionCreate', async (interaction) => {
@@ -592,6 +598,34 @@ export class BotServer {
         } catch (error) {
             console.error('Error performing learning question:', error);
         }
+    }
+
+    /**
+     * The bot-to-Jeeves mailbox (POST /mail/:guildId, see src/mailbox/). Runs in this process,
+     * on localhost by default; put a reverse proxy in front to expose it. Set MAILBOX_ENABLED=false to turn it off.
+     */
+    private async startMailbox() {
+        if (this.mailboxServer || /^(false|0|off|no)$/i.test(process.env.MAILBOX_ENABLED ?? '')) return;
+        const port = Number(process.env.MAILBOX_PORT || 8799);
+        const host = process.env.MAILBOX_HOST || '127.0.0.1';
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            console.error(`✉️ Mailbox: invalid MAILBOX_PORT "${process.env.MAILBOX_PORT}"; mailbox disabled`);
+            return;
+        }
+        const deps = {
+            state: this.state,
+            client: this.client,
+            compose: (guildId: string, system: string, prompt: string) => this.commands.composeMailboxMessage(guildId, system, prompt)
+        };
+        const server = createMailboxServer({
+            state: this.state,
+            deliver: (guildId, letter, label) => deliverLetter(deps, guildId, letter, label)
+        }, {
+            ratePerMinute: Number(process.env.MAILBOX_RATE_PER_MIN) || undefined,
+            maxBodyBytes: Number(process.env.MAILBOX_MAX_BODY_BYTES) || undefined,
+            trustProxy: /^(true|1|yes|on)$/i.test(process.env.MAILBOX_TRUST_PROXY ?? '')
+        });
+        this.mailboxServer = await listenMailbox(server, port, host);
     }
 
     public async start() {

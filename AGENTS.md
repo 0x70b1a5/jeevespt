@@ -11,7 +11,7 @@ Discord bot with multi-persona chat (Jeeves, toki pona, Lugso, custom), ambient 
 | Typecheck | `npx tsc --noEmit` |
 | Install | `npm install` |
 
-Env keys (see `.env.sample`): `DISCORD_BOT_TOKEN`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `OPENAI_API_KEY` (Whisper), `ELEVENLABS_API_KEY`, `IUNCTUS_URL` + `IUNCTUS_API_KEY` (`!shorten`), `TYPESAFE_API_KEY` (Jev: ambient gate + reaction emoji), optional `DISCORD_GUILD_ID`.
+Env keys (see `.env.sample`): `DISCORD_BOT_TOKEN`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `OPENAI_API_KEY` (Whisper), `ELEVENLABS_API_KEY`, `IUNCTUS_URL` + `IUNCTUS_API_KEY` (`!shorten`), `TYPESAFE_API_KEY` (Jev: ambient gate + reaction emoji), optional `DISCORD_GUILD_ID`, optional `MAILBOX_*` (see README, Mailbox).
 
 ## Architecture (where to look)
 
@@ -30,6 +30,7 @@ src/
     retired.ts       # Old command names → "has moved to …" redirects
     tasks.ts         # Scheduled task NL parser (hardcoded Claude haiku)
     …                # reminders, learning, reactions, translate, muse, …
+  mailbox/           # POST /mail/:guildId: http.ts (server), store.ts (token hashes, rate limits), letter.ts (validation, prompt, embed), deliver.ts (channel, mentions, LLM relay)
   llm/generate.ts    # Multi-provider LLM: Claude + Grok + Poolside routing, agent loop
   llm/tools.ts       # Client-side agent tools (AGENT_TOOLS), e.g. fetch_webpage; people tools
   llm/typesafe.ts    # TypeSafe System One client (Jev): typed noul/choice/score judgments

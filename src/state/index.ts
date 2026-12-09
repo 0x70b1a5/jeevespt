@@ -14,6 +14,8 @@ export { PeopleStore, PersonNote } from './PeopleStore';
 
 export {
     BotConfig,
+    MailboxConfig,
+    MailboxToken,
     BotMode,
     ChannelMembershipConfig,
     AutotranslateChannel,
